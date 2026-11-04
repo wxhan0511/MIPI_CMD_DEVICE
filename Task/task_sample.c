@@ -408,7 +408,11 @@ void task_sample_run(void *argument)
                 g_sample_task.set_power_data_frame.power_id = power_order[g_sample_task.set_power_data_frame.power_id];
 
                 *(dac_config_table[g_sample_task.set_power_data_frame.power_id].last_voltage) = float_bytes.f;
-
+            }
+            // Load all targets first so VADJ uses the maximum of the full batch.
+            for (uint8_t i = 0; i < 8; i++)
+            {
+                g_sample_task.set_power_data_frame.power_id = power_order[i];
                 bsp_cali_and_set_power(g_sample_task.set_power_data_frame.power_id);
             }
             calibration_save();

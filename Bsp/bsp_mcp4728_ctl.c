@@ -106,7 +106,7 @@ void bsp_power_all_enable()
     // ADJ+ ADJ- no need to disable
 }
 
-void bsp_cali_and_set_power(uint8_t power_id)
+static void bsp_cali_and_write_power(uint8_t power_id)
 {
 
     dac_config_table_t *cfg = &dac_config_table[power_id];
@@ -124,6 +124,45 @@ void bsp_cali_and_set_power(uint8_t power_id)
         MIPI_CMD_DEBUG("%s set voltage failed\r\n", cfg->name);
     }
     single_mcp4728_sync_update(power_id);
+}
+
+static void bsp_set_power_headroom(void)
+{
+    static const uint8_t output_ids[] = {0, 1, 2, 3, 8, 9, 10, 11};
+    float max_positive = 0.0f;
+    float min_negative = 0.0f;
+
+    for (uint8_t i = 0; i < sizeof(output_ids) / sizeof(output_ids[0]); i++)
+    {
+        dac_config_table_t *cfg = &dac_config_table[output_ids[i]];
+        float voltage = *(cfg->last_voltage);
+        if (cfg->inverse)
+        {
+            if (voltage < min_negative)
+                min_negative = voltage;
+        }
+        else if (voltage > max_positive)
+        {
+            max_positive = voltage;
+        }
+    }
+
+    // Voltages are in mV; keep 1.5 V of headroom on both supply rails.
+    g_calibration_manager.data.vadj_p_last = max_positive + 1500.0f;
+    g_calibration_manager.data.vadj_n_last = min_negative - 1500.0f;
+    bsp_cali_and_write_power(18);
+    bsp_cali_and_write_power(19);
+}
+
+void bsp_cali_and_set_power(uint8_t power_id)
+{
+    if (power_id >= sizeof(dac_config_table) / sizeof(dac_config_table[0]))
+        return;
+
+    if (power_id < 4 || (power_id >= 8 && power_id < 12))
+        bsp_set_power_headroom();
+
+    bsp_cali_and_write_power(power_id);
 }
 void all_mcp4728_sync_update()
 {
@@ -187,10 +226,12 @@ void bsp_dac_init()
     ADS1256_DEBUG("VADJ_N: %f mV\r\n", g_calibration_manager.data.vadj_n_last);
     ADS1256_DEBUG("-----------------------------------\r\n");
 
-    // Process all channels in a single loop
+    // Set the supply rails before restoring any output voltage.
+    bsp_set_power_headroom();
     for (int i = 0; i < sizeof(dac_config_table) / sizeof(dac_config_table_t); i++)
     {
-        bsp_cali_and_set_power(i);
+        if (i != 18 && i != 19)
+            bsp_cali_and_write_power(i);
     }
 
     LEVEL_SHIFT_ENABLE();
