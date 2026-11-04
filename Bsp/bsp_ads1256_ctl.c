@@ -404,6 +404,9 @@ void sample_data_cali()
         else
         {
             IV_data = raw_sample * gain + offset;
+            /* Current channels in sample_cur_map: CH3~CH7 and CH1 mux 2~7. */
+            if (i >= 3U || (i == 1U && sample_ch_sel >= 2U && sample_ch_sel <= 7U))
+                IV_data *= 1000.0f;
             latest_sample_data[i] = IV_data;
         }
 

@@ -64,8 +64,8 @@ uint8_t float_to_uint8_round(float value)
  */
 void sel_cali_param(uint8_t main_index, uint8_t sub_index, float *offset, float *gain)
 {
-    // 1. Safety checks (main_index and sub_index range, output pointers)
-    if (main_index > 7 || sub_index > 7 || offset == NULL || gain == NULL)
+    // Only CH0~CH2 use sub_index; CH3~CH7 use scalar parameters and pass 0xff.
+    if (main_index > 7 || (main_index <= 2 && sub_index > 7) || offset == NULL || gain == NULL)
     {
         if (offset)
             *offset = 0.0f;
@@ -295,8 +295,8 @@ void sel_cali_param(uint8_t main_index, uint8_t sub_index, float *offset, float 
  */
 void set_cali_param(uint8_t main_index, uint8_t sub_index, float offset, float gain)
 {
-    // 1. Safety check
-    if (main_index > 7 || sub_index > 7)
+    // Match sel_cali_param: scalar current channels have no sub-channel.
+    if (main_index > 7 || (main_index <= 2 && sub_index > 7))
     {
         return; // Invalid channel, ignore
     }
