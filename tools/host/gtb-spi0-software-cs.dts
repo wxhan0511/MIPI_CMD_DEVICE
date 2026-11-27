@@ -1,0 +1,11 @@
+/dts-v1/;
+/plugin/;
+
+/* LubanCat-5 V2: physical pin 38 / GPIO4_B2 is STM32INT1.
+ * Keep SPI0 CLK/MOSI/MISO, release native CS0 to GPIO.
+ * Peripheral CS is driven by software: power=GPIO7_A4,
+ * GTB1=GPIO6_A5, GTB2=GPIO6_A6.
+ */
+&spi0 {
+    pinctrl-0 = <&spi0m1_pins>;
+};

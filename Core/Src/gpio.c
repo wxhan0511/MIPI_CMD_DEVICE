@@ -11,6 +11,17 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_GPIOE_CLK_ENABLE();
 
+  /* Hold both power-board backlight controls off before peripheral setup. */
+  HAL_GPIO_WritePin(LED_PWM_IN_GPIO_Port, LED_PWM_IN, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(PWM_BLASI_GPIO_Port, PWM_BLASI, GPIO_PIN_RESET);
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  GPIO_InitStruct.Pin = LED_PWM_IN;
+  HAL_GPIO_Init(LED_PWM_IN_GPIO_Port, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = PWM_BLASI;
+  HAL_GPIO_Init(PWM_BLASI_GPIO_Port, &GPIO_InitStruct);
+
   GPIO_InitStruct.Pin = OE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;

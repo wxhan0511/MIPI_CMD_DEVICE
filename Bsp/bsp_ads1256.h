@@ -13,6 +13,7 @@
 #define BSP_ADS1256_H
 
 #include <bsp.h>
+#include "adc_pga_range.h"
 
 typedef enum
 {
@@ -78,6 +79,14 @@ typedef struct ads1256_dev
 	uint8_t work_channel;
 	__IO uint8_t last_channel;
 	uint8_t sample_cnt[8];
+    adc_pga_range_t ranges[11]; /* Logical current paths, in sample_cur_map order. */
+    uint32_t gear_epoch, mux_epoch;
+    uint32_t voltage_mux_epoch;
+    uint8_t applied_gain, path, calibrating, retry_config;
+    volatile uint8_t fault; /* 1: SPI, 2: repeated readback failure, 3: startup */
+    uint8_t config_failures;
+    uint8_t discard_remaining;
+    volatile uint8_t precision_requested, precision_applied;
 	int32_t data_buffer[8][10];
 	__IO double data_buffer_avg[8];
     GPIO_TypeDef* cs_group;
@@ -159,7 +168,7 @@ void bsp_ads1256_irq_handle_current(ads1256_dev_t *handle);
 
 void bsp_ads1256_read_channel_data(const ads1256_dev_t* handle, uint8_t channel,int32_t *data);
 
-void bsp_ads1256_sync_wakeup(const ads1256_dev_t* handle);
+BSP_STATUS bsp_ads1256_sync_wakeup(const ads1256_dev_t* handle);
 
 void bsp_ads1256_irq_handle(ads1256_dev_t* handle);
 

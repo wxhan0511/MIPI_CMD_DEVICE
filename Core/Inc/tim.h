@@ -48,7 +48,11 @@ void enableTim2PWMOutput(void);
 void disableTim2PWMOutput(void);
 void app_delay(uint32_t delay_ms);
 void TIM1_Calculate_Results(void);
-int Measure_Frequency_Adaptive(void);
+int Measure_Frequency_Gated(void);
+int TIM1_Duty_IRQHandler(void);
+extern float measured_frequency_hz;
+extern float measured_duty_percent;
+extern uint8_t measured_duty_status; /* 0=valid, 1=range, 2=timeout, 3=unstable */
 /* USER CODE BEGIN EFP */
 /* USER CODE BEGIN Prototypes */
 extern TIM_HandleTypeDef htim1;

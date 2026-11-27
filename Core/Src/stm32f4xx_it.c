@@ -379,6 +379,8 @@ void DebugMon_Handler(void)
 /******************************************************************************/
 void TIM1_UP_TIM10_IRQHandler(void)
 {
+  if (TIM1_Duty_IRQHandler())
+    return;
   /* USER CODE BEGIN TIM1_UP_TIM10_IRQn 0 */
 
   /* USER CODE END TIM1_UP_TIM10_IRQn 0 */
@@ -394,6 +396,8 @@ void TIM1_UP_TIM10_IRQHandler(void)
  */
 void TIM1_CC_IRQHandler(void)
 {
+  if (TIM1_Duty_IRQHandler())
+    return;
   HAL_TIM_IRQHandler(&htim1);
 }
 

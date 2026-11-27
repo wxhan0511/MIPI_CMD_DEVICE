@@ -21,6 +21,10 @@ typedef struct
     char *ipv4;
     double threshold[8];
     uint32_t version[9];
+    char firmware_version[4][21];
+    uint8_t firmware_checksum[4][32]; /* CRC32 LE for boards; SHA-256 for Linux. */
+    uint8_t firmware_valid[4];
+    uint8_t firmware_page_requested;
 } lcd_show_t;
 
 extern lcd_show_t lcd_show;
@@ -33,13 +37,14 @@ typedef struct
     lv_obj_t *label_speed_lp;
     lv_obj_t *label_state;
     lv_obj_t *label_ipv4;
+    lv_obj_t *label_version;
 } lcd_protocol_label_group_t;
 
 typedef struct
 {
-    lv_obj_t *label_power_vol[7];
-    lv_obj_t *label_power_cur[7];
-    lv_obj_t *label_power_th[7];
+    lv_obj_t *label_power_vol[8];
+    lv_obj_t *label_power_cur[8];
+    lv_obj_t *label_power_th[8];
 } sample_data_label_group_t;
 typedef struct
 {
@@ -50,6 +55,7 @@ typedef struct
 typedef struct
 {
     lv_obj_t *label_meter_version;
+    lv_obj_t *identity[4];
     lv_obj_t *label_meter_bl_version;
     lv_obj_t *label_main_version;
     lv_obj_t *label_main_bl_version;

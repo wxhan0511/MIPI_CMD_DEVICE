@@ -1,0 +1,376 @@
+diff --git a/API_PROTOCOL.md b/API_PROTOCOL.md
+index 0c4531d..a67b924 100755
+--- a/API_PROTOCOL.md
++++ b/API_PROTOCOL.md
+@@ -52,7 +52,7 @@
+ 
+ | 指令 (Command) | HTTP 路径 | 功能说明 | 关键参数 |
+ | :--- | :--- | :--- | :--- |
+-| `meter.read` | `POST /meter/read` | 执行单次测量任务。 | `metric` (voltage/resistance/diode/freq), `pin`/`pin_p`/`pin_n` |
++| `meter.read` | `POST /meter/read` | 执行单次测量任务。 | `metric` (voltage/resistance/diode/freq), `pin`/`pin_p`/`pin_n`；freq 必传 `ref_vol` (mV，例如 3300) 和 `te` (1=TE1，2=TE2) |
+ | `meter.set` | `POST /meter/set` | 配置万用表参数。 | `metric` (freq), `value` |
+ 
+ ---
+diff --git a/client/lua_api.json b/client/lua_api.json
+index c8a08ab..3a0790c 100644
+--- a/client/lua_api.json
++++ b/client/lua_api.json
+@@ -392,11 +392,11 @@
+           "example": "local s, d = meter.get_diode(i, j)"
+         },
+         {
+-          "sig": "meter.get_freq(ref_vol)",
++          "sig": "meter.get_freq(ref_vol, te)",
+           "desc": "在指定参考电压条件下读取频率。",
+-          "params": "ref_vol: 参考电压（float，以 float32 透传固件）",
+-          "returns": "两个值：status, freq（Hz）；失败时抛出异常",
+-          "example": "local s, f = meter.get_freq(1.8)"
++          "params": "ref_vol: 信号高电平（mV，0 < ref_vol <= 8190，比较阈值为其一半）；te: 1=TE1，2=TE2",
++          "returns": "status, freq（Hz）, duty（%）, duty_status, message；超时 status=3，数值为 nil，自动打印原因；duty_status: 0有效/1超范围/2超时/3不稳定/4旧固件",
++          "example": "local s, f, duty, ds, msg = meter.get_freq(3300, 2); print(s, f, duty, ds, msg)"
+         },
+         {
+           "sig": "meter.sel_pin_24(pin)",
+diff --git a/core/dispatchers/meter.py b/core/dispatchers/meter.py
+index 784d7eb..ad86423 100755
+--- a/core/dispatchers/meter.py
++++ b/core/dispatchers/meter.py
+@@ -20,7 +20,7 @@ class MeterCommandsMixin:
+ 
+         - metric=voltage: params['pin']
+         - metric=resistance/diode: params['pin_p'] + params['pin_n']
+-        - metric=freq: 无需参数
++        - metric=freq: ref_vol (mV) + te (1/2)
+         """
+         meter = self.hal.get("meter")
+         if not meter:
+@@ -50,7 +50,13 @@ class MeterCommandsMixin:
+                 status, value = meter.get_diode(int(pin_p), int(pin_n))
+ 
+             elif metric == "freq":
+-                status, value = meter.get_freq()
++                ref_vol = params.get("ref_vol")
++                te = params.get("te")
++                if ref_vol is None or te is None:
++                    raise ValueError("freq requires ref_vol (mV) and te (1 or 2)")
++                status, value, duty, duty_status, message = meter.get_freq(float(ref_vol), te)
++                return {"metric": metric, "value": value, "status": int(status),
++                        "duty": duty, "duty_status": duty_status, "message": message}
+ 
+             else:
+                 raise CommandError(f"Unknown metric: {metric}", status=400)
+diff --git a/core/lua_api_catalog.py b/core/lua_api_catalog.py
+index 1004ed1..5d5e5fa 100644
+--- a/core/lua_api_catalog.py
++++ b/core/lua_api_catalog.py
+@@ -392,11 +392,11 @@ LUA_API = [
+                 "example": "local s, d = meter.get_diode(i, j)",
+             },
+             {
+-                "sig": "meter.get_freq(ref_vol)",
++                "sig": "meter.get_freq(ref_vol, te)",
+                 "desc": "在指定参考电压条件下读取频率。",
+-                "params": "ref_vol: 参考电压（float，以 float32 透传固件）",
+-                "returns": "两个值：status, freq（Hz）；失败时抛出异常",
+-                "example": "local s, f = meter.get_freq(1.8)",
++                "params": "ref_vol: 信号高电平（mV，0 < ref_vol <= 8190，比较阈值为其一半）；te: 1=TE1，2=TE2",
++                "returns": "status, freq（Hz）, duty（%）, duty_status, message；超时 status=3，数值为 nil，自动打印原因；duty_status: 0有效/1超范围/2超时/3不稳定/4旧固件",
++                "example": "local s, f, duty, ds, msg = meter.get_freq(3300, 2); print(s, f, duty, ds, msg)",
+             },
+             {
+                 "sig": "meter.sel_pin_24(pin)",
+diff --git a/core/lua_engine_bindings.py b/core/lua_engine_bindings.py
+index 30ec071..5fef53b 100755
+--- a/core/lua_engine_bindings.py
++++ b/core/lua_engine_bindings.py
+@@ -343,7 +343,20 @@ class LuaRuntimeFactory:
+ 
+         meter_obj = self._eng.hal_objs.get("meter")
+         if meter_obj:
+-            g.meter = _wrap(meter_obj, "meter")
++            class MeterWithDiagnostics:
++                def __init__(self, target):
++                    self.target = target
++
++                def __getattr__(self, name):
++                    return getattr(self.target, name)
++
++                def get_freq(self, ref_vol, te):
++                    result = self.target.get_freq(ref_vol, te)
++                    if len(result) >= 5 and result[4]:
++                        g.print(result[4])
++                    return result
++
++            g.meter = MeterWithDiagnostics(_wrap(meter_obj, "meter"))
+             g.HalMeterControl = (lambda: _wrap(meter_obj, "meter")) if getattr(self._eng, "native_execution", False) else meter_obj.__class__
+ 
+     def _setup_power_command_bindings(self, g, py_check_stop, activity_time_name: str) -> None:
+diff --git a/core/schemas.py b/core/schemas.py
+index 22f395c..9ef0acb 100755
+--- a/core/schemas.py
++++ b/core/schemas.py
+@@ -26,7 +26,9 @@ class PowerSetSchema(BaseModel):
+     voltage: Optional[float] = Field(None, description="电压值 (mV，支持正负)")
+     limit: Optional[float] = Field(None, ge=0, description="电流限制 (mA)")
+ 
+-class MeterReadSchema(BaseModel):
++class MeterReadSchema(BaseModel):
++    ref_vol: Optional[float] = Field(None, gt=0, le=8190, description="频率信号高电平(mV)，比较阈值为一半")
++    te: Optional[Literal[1, 2]] = Field(None, description="测频通道：1=TE1，2=TE2")
+     metric: Literal["voltage", "resistance", "diode", "freq"] = Field(..., description="测量指标")
+     pin: Optional[int] = Field(None, description="测量引脚 (针对电压)")
+     pin_p: Optional[int] = Field(None, description="正极引脚 (针对电阻/二极管)")
+diff --git a/hal/hal_meter.py b/hal/hal_meter.py
+index b10f9a0..790dc93 100755
+--- a/hal/hal_meter.py
++++ b/hal/hal_meter.py
+@@ -1,4 +1,5 @@
+ import struct
++import math
+ from hal.hal_base import HalBase, StatusCode
+ 
+ # 通用读写接口地址 (根据协议文档定义)
+@@ -93,15 +94,49 @@ class HalMeterControl(HalBase):
+         self._log(f"get_diode({pin_p},{pin_n}) {diode}mV")
+         return status,diode
+ 
+-    def get_freq(self, ref_vol:float) -> float:
+-        """在参考电压条件下读取频率（返回 status, freq）。"""
+-        status,resp = self._spi_exchange64(PROTOCOL_HEADERS["GET_FREQUENCY"],list(struct.pack("<f", float(ref_vol))))  # 请求频率数据
++    def get_freq(self, ref_vol: float, te: int) -> tuple:
++        """读取 TE1/TE2 频率；ref_vol 为信号高电平(mV)，阈值为其一半。
++
++        返回 (status, frequency_hz, duty_percent, duty_status, message)。
++        超时不抛异常；不可用的数值为 None。
++        """
++        ref_vol = float(ref_vol)
++        if not math.isfinite(ref_vol) or not 0 < ref_vol <= 8190:
++            raise ValueError("ref_vol must be in (0, 8190] mV")
++        if isinstance(te, bool) or te not in (1, 2):
++            raise ValueError("te must be 1 (TE1) or 2 (TE2)")
++        payload = list(struct.pack("<fB", ref_vol, int(te)))
++        # Wait for the new measurement's busy/ready handshake, not an old ready level.
++        status,resp = self._spi_exchange_frame(
++            PROTOCOL_HEADERS["GET_FREQUENCY"], payload,
++            timeout=5.0, require_busy_edge=True)
+         if status != StatusCode.OK:
+-            raise Exception(f"get_freq failed, resp={resp[:8] if isinstance(resp, list) else resp}")
+-            return status,0.0
++            if status == StatusCode.TIMEOUT:
++                message = (f"TE{te} 测频超时：未获得有效脉冲或通信超时。可能原因：未接信号/未共地、"
++                           f"TE 通道选错、信号未跨过 {ref_vol / 2:g}mV 阈值、频率过低、"
++                           "U15/U16/PE11 通路异常，或 STM32 固件未更新。")
++            else:
++                message = f"TE{te} 测频失败，状态码={int(status)}，请检查参数、SPI 通信及固件版本。"
++            self._log(message)
++            return status, None, None, 2, message
+         freq = self._resp_f32(resp, default=0.0)
+-        self._log(f"get_freq() {freq}Hz")
+-        return status,freq
++        if len(resp) < 13 or resp[12] != 0xD1:
++            message = "固件未提供占空比扩展，请更新 STM32 固件。"
++            self._log(message)
++            return status, freq, None, 4, message
++        duty_status = int(resp[11])
++        duty = struct.unpack("<f", bytes(resp[7:11]))[0]
++        if duty_status == 0 and (not math.isfinite(duty) or not 0 < duty < 100):
++            duty_status = 3
++        messages = {0: "", 1: "占空比不可用：频率超出 10Hz～20kHz 范围。",
++                    2: "占空比测量超时：未捕获完整周期，可能是信号停止、脉冲过窄或阈值不合适。",
++                    3: "占空比不可用：捕获丢失或信号不稳定，请检查波形、阈值和频率。"}
++        message = messages.get(duty_status, "未知占空比状态，请检查固件版本。")
++        if duty_status != 0:
++            duty = None
++            self._log(message)
++        self._log(f"get_freq({ref_vol}mV, TE{te}) {freq}Hz")
++        return status, freq, duty, duty_status, message
+ 
+     def set_network_info(self, state: int, wifi_index: int, ipv4: str,
+                          ssid: str = ""):
+diff --git a/hal/hal_mock.py b/hal/hal_mock.py
+index e65047c..e4f1e01 100755
+--- a/hal/hal_mock.py
++++ b/hal/hal_mock.py
+@@ -88,10 +88,12 @@ class MockMeterControl:
+         logger.debug(f"MOCK: Meter read diode {p}-{n} -> {val:.3f}V")
+         return StatusCode.OK, val
+ 
+-    def get_freq(self, pin=0, ref_vol=0.0):
++    def get_freq(self, ref_vol: float, te: int):
++        if not 0 < float(ref_vol) <= 8190 or isinstance(te, bool) or te not in (1, 2):
++            raise ValueError("frequency requires ref_vol in (0, 8190] mV and te=1 or 2")
+         val = random.uniform(59.9, 60.1)
+         logger.debug(f"MOCK: Meter read freq -> {val}")
+-        return StatusCode.OK, val
++        return StatusCode.OK, val, 50.0, 0, ""
+ 
+     def set_freq(self, val):
+         logger.debug(f"MOCK: Meter set freq -> {val}")
+diff --git a/lua_scripts/5.0_command_usage.md b/lua_scripts/5.0_command_usage.md
+index 60d3cd0..84a3bda 100755
+--- a/lua_scripts/5.0_command_usage.md
++++ b/lua_scripts/5.0_command_usage.md
+@@ -75,11 +75,21 @@ class StatusCode(IntEnum):
+   - `pin_n`：负极引脚编号（`int`）。
+ - **返回**：`(StatusCode, float)`，状态码与压降值（单位：mV）。失败时抛出 `Exception`。
+ 
+-#### `get_freq(ref_vol)`
++#### `get_freq(ref_vol, te)`
+ - **功能**：在给定参考电压条件下读取频率。
+ - **参数**：
+-  - `ref_vol`：参考电压（`float`）。
+-- **返回**：`(StatusCode, float)`，状态码与频率值（单位：Hz）。失败时抛出 `Exception`。
++  - `ref_vol`：信号高电平（`float`，单位 **mV**，范围 `0 < ref_vol <= 8190`）；比较阈值为其一半。
++  - `te`：测频通道，`1` 为 TE1，`2` 为 TE2；必须传入。
++- **完整示例**：
++  ```lua
++  local s, hz, duty, ds, message = meter.get_freq(3300, 2)
++  print("状态:", s, "频率Hz:", hz)
++  if ds == 0 then print("占空比%:", duty) end
++  -- 超时自动打印原因，返回 s=3、hz=nil，不会终止脚本。
++  ```
++- **耗时**：约 1～3.2 秒。先测频；10Hz～20kHz 再捕获占空比。
++- **返回**：`status, frequency_hz, duty_percent, duty_status, message`。超时状态码为 3，不抛异常；不可用数值为 nil。参数错误仍报错。
++- **占空比状态**：0=有效，1=超范围，2=超时，3=捕获丢失/信号不稳定，4=旧固件不支持。占空比失败时仍保留已测得的频率。
+ 
+ ---
+ 
+diff --git a/protocol/lua_api.json b/protocol/lua_api.json
+index c8a08ab..3a0790c 100644
+--- a/protocol/lua_api.json
++++ b/protocol/lua_api.json
+@@ -392,11 +392,11 @@
+           "example": "local s, d = meter.get_diode(i, j)"
+         },
+         {
+-          "sig": "meter.get_freq(ref_vol)",
++          "sig": "meter.get_freq(ref_vol, te)",
+           "desc": "在指定参考电压条件下读取频率。",
+-          "params": "ref_vol: 参考电压（float，以 float32 透传固件）",
+-          "returns": "两个值：status, freq（Hz）；失败时抛出异常",
+-          "example": "local s, f = meter.get_freq(1.8)"
++          "params": "ref_vol: 信号高电平（mV，0 < ref_vol <= 8190，比较阈值为其一半）；te: 1=TE1，2=TE2",
++          "returns": "status, freq（Hz）, duty（%）, duty_status, message；超时 status=3，数值为 nil，自动打印原因；duty_status: 0有效/1超范围/2超时/3不稳定/4旧固件",
++          "example": "local s, f, duty, ds, msg = meter.get_freq(3300, 2); print(s, f, duty, ds, msg)"
+         },
+         {
+           "sig": "meter.sel_pin_24(pin)",
+diff --git a/web/routes/power_meter.py b/web/routes/power_meter.py
+index 902df75..aca4fb1 100755
+--- a/web/routes/power_meter.py
++++ b/web/routes/power_meter.py
+@@ -118,6 +118,14 @@ def meter_read():
+               type: string
+             pin_n:
+               type: string
++            ref_vol:
++              type: number
++              description: Frequency signal high level in mV (threshold is half)
++              example: 3300
++            te:
++              type: integer
++              enum: [1, 2]
++              description: Frequency input TE1 or TE2
+     responses:
+       200:
+         description: Meter value
+diff --git a/tests/unit/test_frequency.py b/tests/unit/test_frequency.py
+new file mode 100644
+index 0000000..aee43ed
+--- /dev/null
++++ b/tests/unit/test_frequency.py
+@@ -0,0 +1,94 @@
++"""Frequency protocol and dispatcher tests; no physical SPI access."""
++import struct
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++from hal.hal_meter import HalMeterControl, StatusCode
++from hal.hal_mock import MockMeterControl
++from core.dispatchers.meter import MeterCommandsMixin
++from core.dispatchers._base import CommandError
++from core.schemas import MeterReadSchema
++
++
++class FrequencyTests(unittest.TestCase):
++    def setUp(self):
++        self.device = SimpleNamespace(
++            _spi_exchange_frame=Mock(return_value=(StatusCode.OK, [0xA0, 0x1C, 0] + list(struct.pack('<ffBB', 60.0, 25.0, 0, 0xD1)))),
++            _resp_f32=lambda r, default=0: struct.unpack('<f', bytes(r[3:7]))[0],
++            _log=Mock(),
++        )
++
++    def test_both_channels_and_millivolts(self):
++        for te in (1, 2):
++            status, hz, duty, duty_status, message = HalMeterControl.get_freq(self.device, 3300, te)
++            self.assertEqual((duty, duty_status, message), (25.0, 0, ''))
++            self.assertEqual(hz, 60.0)
++            self.assertEqual(status, StatusCode.OK)
++            self.device._spi_exchange_frame.assert_called_with([0xA0, 0x1C], list(struct.pack('<fB', 3300, te)), timeout=5.0, require_busy_edge=True)
++
++    def test_invalid_arguments_never_send_spi(self):
++        for voltage, te in [(0, 1), (-1, 1), (8191, 1), (float('nan'), 1), (float('inf'), 1), (3300, 0), (3300, 3), (3300, True)]:
++            with self.assertRaises(ValueError):
++                HalMeterControl.get_freq(self.device, voltage, te)
++        self.device._spi_exchange_frame.assert_not_called()
++
++    def test_timeout_is_not_a_frequency(self):
++        self.device._spi_exchange_frame.return_value = (StatusCode.TIMEOUT, [0, 0, 3, 0, 0, 0, 0])
++        status, hz, duty, ds, message = HalMeterControl.get_freq(self.device, 3300, 1)
++        self.assertEqual(status, StatusCode.TIMEOUT)
++        self.assertIsNone(hz)
++        self.assertIsNone(duty)
++        self.assertIn('超时', message)
++        self.assertIn('1650', message)
++
++    def test_old_firmware_does_not_report_false_zero_duty(self):
++        self.device._spi_exchange_frame.return_value = (StatusCode.OK, [0, 0, 0] + list(struct.pack('<f', 60.0)) + [0] * 57)
++        result = HalMeterControl.get_freq(self.device, 3300, 1)
++        self.assertEqual(result[1:4], (60.0, None, 4))
++
++    def test_unavailable_duty_preserves_frequency(self):
++        for ds in (1, 2, 3):
++            self.device._spi_exchange_frame.return_value = (StatusCode.OK, [0, 0, 0] + list(struct.pack('<ffBB', 30000, float('nan'), ds, 0xD1)))
++            result = HalMeterControl.get_freq(self.device, 3300, 2)
++            self.assertEqual(result[1:4], (30000.0, None, ds))
++            self.assertTrue(result[4])
++
++    def test_dispatcher_forwards_all_parameters(self):
++        meter = Mock()
++        meter.get_freq.return_value = (StatusCode.OK, 60.0, 25.0, 0, '')
++        dispatcher = SimpleNamespace(hal={'meter': meter})
++        params = MeterReadSchema(metric='freq', ref_vol=3300, te=2).model_dump()
++        result = MeterCommandsMixin._meter_read(dispatcher, params, {})
++        self.assertEqual(result['value'], 60.0)
++        meter.get_freq.assert_called_once_with(3300.0, 2)
++
++    def test_dispatcher_requires_both_parameters(self):
++        for params in [{'metric': 'freq'}, {'metric': 'freq', 'ref_vol': 3300}, {'metric': 'freq', 'te': 1}]:
++            with self.assertRaises(CommandError) as error:
++                MeterCommandsMixin._meter_read(SimpleNamespace(hal={'meter': Mock()}), params, {})
++            self.assertEqual(error.exception.status, 400)
++
++    def test_mock_has_same_interface(self):
++        for te in (1, 2):
++            status, hz, duty, ds, message = MockMeterControl().get_freq(3300, te)
++            self.assertEqual(status, StatusCode.OK)
++            self.assertGreater(hz, 0)
++
++    def test_lua_timeout_prints_reason_and_continues(self):
++        from lupa.lua54 import LuaRuntime
++        from core.lua_engine_bindings import LuaRuntimeFactory
++        lua = LuaRuntime(unpack_returned_tuples=True)
++        output = []
++        lua.globals().print = lambda *args: output.append(args)
++        meter = Mock()
++        meter.get_freq.return_value = (StatusCode.TIMEOUT, None, None, 2, '测频超时：可能未接信号')
++        factory = LuaRuntimeFactory(SimpleNamespace(hal_objs={'meter': meter}, native_execution=False))
++        factory._setup_hal_bindings(lua.globals(), 'fg', False, lambda: None)
++        lua.execute('local s,f,d,ds = meter.get_freq(3300,2); print(s); print(f); print("continued")')
++        self.assertEqual(output[0], ('测频超时：可能未接信号',))
++        self.assertEqual(output[-1], ('continued',))
++
++
++if __name__ == '__main__':
++    unittest.main()

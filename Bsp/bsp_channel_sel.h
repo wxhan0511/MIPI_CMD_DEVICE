@@ -178,6 +178,8 @@ void bsp_close_rd_select_channel();
 void bsp_rd_select_pin(uint16_t pin_p, uint16_t pin_n, uint8_t en);
 void bsp_limit_current_reset();
 void bsp_lim_rst_set(uint8_t state);
+uint8_t bsp_lim_is_enabled(void);
+extern volatile uint32_t adc_gear_epoch, adc_ch1_epoch, adc_ch0_epoch;
 void bsp_rly_gear_set(TEST_CUR_GEAR gear, RLY_INDEX rly_index);
 TEST_CUR_GEAR bsp_rly_gear_get(RLY_INDEX rly_index);
 TEST_CUR_GEAR bsp_rly_get_gear_isr(RLY_INDEX rly_index);
@@ -189,5 +191,5 @@ void bsp_close_40pin_channel();
 void bsp_ads1256_ch0_select(const AI0_INDEX ai0_index);
 void bsp_ads1256_ch1_select(const AI1_INDEX ai1_index);
 void bsp_ads1256_ch2_select(const AI2_INDEX ai2_index);
-void bsp_sel_test_freq_ch(uint8_t state);
+void bsp_sel_test_freq_ch(uint8_t te, uint8_t state);
 #endif // BSP_CHANNEL_SEL_H

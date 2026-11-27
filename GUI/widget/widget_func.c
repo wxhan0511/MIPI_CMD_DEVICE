@@ -9,14 +9,17 @@
 #include <string.h>
 
 #include "bsp.h"
+#include "bsp_channel_sel.h"
 #include "cmsis_os2.h"
 #include "lvgl.h"
 #include "lcd.h"
-static lv_obj_t *label_power_name[7];
+LV_FONT_DECLARE(network_font_20);
+LV_FONT_DECLARE(version_font);
+static lv_obj_t *label_power_name[9];
 static lv_obj_t *label_power_name_page3[3];
-static const char *power_name[7] = {
+static const char *power_name[9] = {
     "    Name", "      vcc", "      iovcc", "      vsp", "      vsn",
-    "      avdd", "      vdd"};
+    "      avdd", "      vdd", "      elvdd", "      elvss"};
 static const char *power_name_page3[3] = {
     "    Name", "      elvdd", "      elvss"};
 
@@ -68,7 +71,7 @@ static lv_point_t line_v_points[] = {
  * lv_obj_set_size().  Keep the endpoints equal to the real table bounds. */
 static const lv_point_precise_t table_h_landscape_points[] = {{0, 0}, {309, 0}};
 static const lv_point_precise_t table_h_portrait_points[] = {{0, 0}, {234, 0}};
-static const lv_point_precise_t table_v_main_points[] = {{0, 0}, {0, 140}};
+static const lv_point_precise_t table_v_main_points[] = {{0, 0}, {0, 180}};
 static const lv_point_precise_t table_v_page3_points[] = {{0, 0}, {0, 60}};
 
 const int label_height = 20;
@@ -87,6 +90,29 @@ const int x_line_5 = 5;
 const int y_line_5 = 10 + label_height * 5;
 extern osMutexId_t show_mutexHandle;
 static char network_ipv4_text[16] = "0.0.0.0";
+static uint8_t network_display_state = 0U;
+
+static void ui_style_power_table(lv_obj_t *page, sample_data_label_group_t *group)
+{
+    lv_obj_set_style_bg_color(page, lv_color_hex(0xF3F6FA), LV_PART_MAIN);
+    lv_obj_set_style_text_color(page, lv_color_hex(0x243B53), LV_PART_MAIN);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(page); i++)
+    {
+        lv_obj_t *child = lv_obj_get_child(page, i);
+        if (lv_obj_check_type(child, &lv_line_class))
+            lv_obj_set_style_line_color(child, lv_color_hex(0xCBD5E1), LV_PART_MAIN);
+    }
+    for (int i = 0; i < 8; i++)
+    {
+        lv_obj_set_style_text_color(group->label_power_vol[i], lv_color_hex(0x1565C0), LV_PART_MAIN);
+        lv_obj_set_style_text_color(group->label_power_cur[i], lv_color_hex(0x00796B), LV_PART_MAIN);
+        lv_obj_set_style_text_color(group->label_power_th[i], lv_color_hex(0x64748B), LV_PART_MAIN);
+        lv_obj_set_style_text_color(label_power_name[i + 1], lv_color_hex(0x17365D), LV_PART_MAIN);
+        lv_obj_set_style_text_font(label_power_name[i + 1], &lv_font_montserrat_14, LV_PART_MAIN);
+        lv_label_set_text(label_power_name[i + 1], power_name[i + 1] + 6);
+        lv_obj_set_style_text_align(label_power_name[i + 1], LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    }
+}
 
 lv_obj_t *page0 = NULL;
 lv_obj_t *page1 = NULL;
@@ -155,115 +181,34 @@ void ui_label_set_text(lv_obj_t *label, const char *text)
 
 void ui_main_protocol_group_init(lv_obj_t *page, lcd_protocol_label_group_t *label_group)
 {
-    // Compact layout within 0~70 px height: 4 rows of 16 px each
-    const int h = 16;
-    const int y1 = 18;
-    const int y2 = 34;
-    const int y3 = 50;
-    const int y4 = 66;
-
-    // --------------------- Row1: Protocol ---------------------
-    lv_obj_t *label_protocol = lv_label_create(page);
-    ui_label_init(label_protocol, 4, y1, 54, h, "Protocol:");
-
-    label_group->label_protocol = lv_label_create(page);
-    ui_label_init(label_group->label_protocol, 60, y1, 256, h, protocol_name[19]);
-    lv_label_set_long_mode(label_group->label_protocol, LV_LABEL_LONG_CLIP);
-
-    // --------------------- Row2: PCLK / HS --------------------
-    lv_obj_t *label_pclk = lv_label_create(page);
-    ui_label_init(label_pclk, 4, y2, 40, h, "PCLK:");
-
-    label_group->label_speed_pclk = lv_label_create(page);
-    ui_label_init(label_group->label_speed_pclk, 44, y2, 102, h, "NULL");
-    lv_label_set_long_mode(label_group->label_speed_pclk, LV_LABEL_LONG_CLIP);
-
-    lv_obj_t *label_hs = lv_label_create(page);
-    ui_label_init(label_hs, 150, y2, 24, h, "HS:");
-
-    label_group->label_speed_hs = lv_label_create(page);
-    ui_label_init(label_group->label_speed_hs, 176, y2, 140, h, "1025 Mbps");
-    lv_label_set_long_mode(label_group->label_speed_hs, LV_LABEL_LONG_CLIP);
-
-    // --------------------- Row3: LP / State -------------------
-    lv_obj_t *label_lp = lv_label_create(page);
-    ui_label_init(label_lp, 4, y3, 30, h, "LP:");
-
-    label_group->label_speed_lp = lv_label_create(page);
-    ui_label_init(label_group->label_speed_lp, 36, y3, 108, h, "NULL");
-    lv_label_set_long_mode(label_group->label_speed_lp, LV_LABEL_LONG_CLIP);
-
-    lv_obj_t *label_state = lv_label_create(page);
-    ui_label_init(label_state, 150, y3, 40, h, "State:");
-
-    label_group->label_state = lv_label_create(page);
-    ui_label_init(label_group->label_state, 192, y3, 124, h, "Power off");
-    lv_label_set_long_mode(label_group->label_state, LV_LABEL_LONG_CLIP);
-
-    // --------------------- Row4: IPv4 / LIM -------------------
-    lv_obj_t *label_ipv4 = lv_label_create(page);
-    ui_label_init(label_ipv4, 4, y4, 40, h, "IPv4:");
-
+    memset(label_group, 0, sizeof(*label_group));
+    lv_obj_t *caption = lv_label_create(page);
+    ui_label_init(caption, 5, 17, 38, 20, "IPv4:");
+    lv_obj_set_style_text_font(caption, &lv_font_montserrat_14, LV_PART_MAIN);
     label_group->label_ipv4 = lv_label_create(page);
-    ui_label_init(label_group->label_ipv4, 44, y4, 134, h, "0.0.0.0");
+    ui_label_init(label_group->label_ipv4, 45, 17, 145, 20, "0.0.0.0");
+    lv_obj_set_style_text_font(label_group->label_ipv4, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_label_set_long_mode(label_group->label_ipv4, LV_LABEL_LONG_CLIP);
-
-    // lv_obj_t *label_lim = lv_label_create(page);
-    // ui_label_init(label_lim, 180, y4, 32, h, "LIM:");
-
-    // label_group->label_lim = lv_label_create(page);
-    // ui_label_init(label_group->label_lim, 214, y4, 102, h, "NULL");
-    // lv_label_set_long_mode(label_group->label_lim, LV_LABEL_LONG_CLIP);
+    label_group->label_version = lv_label_create(page);
+    ui_label_init(label_group->label_version, 193, 17, 122, 20, "version: --");
+    lv_obj_set_style_text_font(label_group->label_version, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_label_set_long_mode(label_group->label_version, LV_LABEL_LONG_CLIP);
 }
 
 void ui_main_protocol_group_rotate_init(lv_obj_t *page, lcd_protocol_label_group_t *label_group)
 {
-    // Restored portrait layout (240 wide, 320 high)
-    // Layout logic mirrors ui_main_protocol_group_init
-
-    // Protocol label
-    lv_obj_t *label_protocol = lv_label_create(page);
-    ui_label_init(label_protocol, x_line_0, y_line_0, 80, label_height, "	- Protocol");
-
-    // Protocol name label
-    label_group->label_protocol = lv_label_create(page);
-    ui_label_init(label_group->label_protocol, x_line_0 + data_step, y_line_0, 150, label_height, protocol_name[19]);
-
-    // Speed label
-    lv_obj_t *label_speed = lv_label_create(page);
-    ui_label_init(label_speed, x_line_1, y_line_1, 80, label_height, "	- Speed");
-
-    // Pixel Clock label
-    lv_obj_t *label_pclk = lv_label_create(page);
-    ui_label_init(label_pclk, x_line_1 + data_step, y_line_1, 60, label_height, "PCLK");
-
-    // Pixel Clock data label
-    label_group->label_speed_pclk = lv_label_create(page);
-    ui_label_init(label_group->label_speed_pclk, x_line_1 + data_step + 50, y_line_1, 80, label_height, "NULL");
-
-    // MIPI HS label
-    lv_obj_t *label_hs = lv_label_create(page);
-    ui_label_init(label_hs, x_line_2, y_line_2, 80, label_height, "	- HS");
-
-    // MIPI HS data label
-    label_group->label_speed_hs = lv_label_create(page);
-    ui_label_init(label_group->label_speed_hs, x_line_2 + 50, y_line_2, 80, label_height, "NULL");
-
-    // MIPI LP label
-    lv_obj_t *label_lp = lv_label_create(page);
-    ui_label_init(label_lp, x_line_2 + 130, y_line_2, 80, label_height, "LP");
-
-    // MIPI LP data label
-    label_group->label_speed_lp = lv_label_create(page);
-    ui_label_init(label_group->label_speed_lp, x_line_2 + 160, y_line_2, 80, label_height, "NULL");
-
-    // Display state label
-    lv_obj_t *label_state = lv_label_create(page);
-    ui_label_init(label_state, x_line_3, y_line_3, 80, label_height, "	- State");
-
-    // Display state data label
-    label_group->label_state = lv_label_create(page);
-    ui_label_init(label_group->label_state, x_line_3 + data_step, y_line_3, 150, label_height, "Power off");
+    ui_main_protocol_group_init(page, label_group);
+    /* Fit the address and version side by side on a 240-pixel screen. */
+    lv_obj_t *caption = lv_obj_get_child(page, 0);
+    lv_obj_set_style_text_font(caption, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_pos(caption, 3, 17);
+    lv_obj_set_width(caption, 32);
+    lv_obj_set_pos(label_group->label_ipv4, 36, 17);
+    lv_obj_set_width(label_group->label_ipv4, 116);
+    lv_obj_set_style_text_font(label_group->label_ipv4, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_pos(label_group->label_version, 154, 17);
+    lv_obj_set_width(label_group->label_version, 120);
+    lv_obj_set_style_transform_scale(label_group->label_version, 176, LV_PART_MAIN);
 }
 
 void ui_main_sample_data_group_init(lv_obj_t *page, sample_data_label_group_t *label_group)
@@ -316,7 +261,7 @@ void ui_main_sample_data_group_init(lv_obj_t *page, sample_data_label_group_t *l
         ui_label_init(label_group->label_power_cur[i], 10 + 83 * 2, 94 + 20 * (i + 1), 76, 16, "null");
     }
 #elif STYLE_1
-    static lv_obj_t *line_v[8];
+    static lv_obj_t *line_v[10];
     static lv_obj_t *line_h[3];
 
     // Column layout: Name | Vol | Cur | Lim
@@ -325,71 +270,71 @@ void ui_main_sample_data_group_init(lv_obj_t *page, sample_data_label_group_t *l
     const int x_col2 = 165;
     const int x_col3 = 250;
 
-    // Rows: header + 6 data rows (7 total), plus a bottom line
-    for (int i = 0; i < 7; i++)
+    // Rows: header + 8 data rows, plus a bottom line.
+    for (int i = 0; i < 9; i++)
     {
         line_v[i] = lv_line_create(page);
         lv_line_set_points(line_v[i], table_h_landscape_points, 2);
-        lv_obj_set_pos(line_v[i], 5, 90 + 20 * i);
+        lv_obj_set_pos(line_v[i], 5, 50 + 20 * i);
         lv_obj_set_size(line_v[i], 310, 2);
         lv_obj_set_style_line_color(line_v[i], lv_color_hex(0x000000), LV_PART_MAIN);
 
         label_power_name[i] = lv_label_create(page);
-        ui_label_init(label_power_name[i], x_name, 92 + 20 * i, 70, label_height, power_name[i]);
+        ui_label_init(label_power_name[i], x_name, 52 + 20 * i, 70, label_height, power_name[i]);
     }
-    line_v[7] = lv_line_create(page);
-    lv_line_set_points(line_v[7], table_h_landscape_points, 2);
-    lv_obj_set_pos(line_v[7], 5, 90 + 20 * 7);
-    lv_obj_set_size(line_v[7], 310, 2);
-    lv_obj_set_style_line_color(line_v[7], lv_color_hex(0x000000), LV_PART_MAIN);
+    line_v[9] = lv_line_create(page);
+    lv_line_set_points(line_v[9], table_h_landscape_points, 2);
+    lv_obj_set_pos(line_v[9], 5, 50 + 20 * 9);
+    lv_obj_set_size(line_v[9], 310, 2);
+    lv_obj_set_style_line_color(line_v[9], lv_color_hex(0x000000), LV_PART_MAIN);
 
     // Header labels
     lv_obj_t *vol_name_label = lv_label_create(page);
-    ui_label_init(vol_name_label, x_col1 + 10, 92, 70, label_height, " Vol");
+    ui_label_init(vol_name_label, x_col1 + 10, 52, 70, label_height, " Vol");
 
     lv_obj_t *cur_name_label = lv_label_create(page);
-    ui_label_init(cur_name_label, x_col2 + 10, 92, 70, label_height, " Cur");
+    ui_label_init(cur_name_label, x_col2 + 10, 52, 70, label_height, " Cur");
 
     lv_obj_t *lim_name_label = lv_label_create(page);
-    ui_label_init(lim_name_label, x_col3 + 5, 92, 70, label_height, " Lim");
+    ui_label_init(lim_name_label, x_col3 + 5, 52, 70, label_height, " Lim");
 
     // Vertical separator lines
     line_h[0] = lv_line_create(page);
     lv_line_set_points(line_h[0], table_v_main_points, 2);
-    lv_obj_set_pos(line_h[0], x_col1, 90);
-    lv_obj_set_size(line_h[0], 2, 141);
+    lv_obj_set_pos(line_h[0], x_col1, 50);
+    lv_obj_set_size(line_h[0], 2, 181);
     lv_obj_set_style_line_color(line_h[0], lv_color_hex(0x000000), LV_PART_MAIN);
 
     line_h[1] = lv_line_create(page);
     lv_line_set_points(line_h[1], table_v_main_points, 2);
-    lv_obj_set_pos(line_h[1], x_col2, 90);
-    lv_obj_set_size(line_h[1], 2, 141);
+    lv_obj_set_pos(line_h[1], x_col2, 50);
+    lv_obj_set_size(line_h[1], 2, 181);
     lv_obj_set_style_line_color(line_h[1], lv_color_hex(0x000000), LV_PART_MAIN);
 
     line_h[2] = lv_line_create(page);
     lv_line_set_points(line_h[2], table_v_main_points, 2);
-    lv_obj_set_pos(line_h[2], x_col3, 90);
-    lv_obj_set_size(line_h[2], 2, 141);
+    lv_obj_set_pos(line_h[2], x_col3, 50);
+    lv_obj_set_size(line_h[2], 2, 181);
     lv_obj_set_style_line_color(line_h[2], lv_color_hex(0x000000), LV_PART_MAIN);
 
-    // 6 data rows
-    for (int i = 0; i < 6; i++)
+    // 8 data rows
+    for (int i = 0; i < 8; i++)
     {
         label_group->label_power_vol[i] = lv_label_create(page);
-        ui_label_init(label_group->label_power_vol[i], x_col1 + 10, 94 + 20 * (i + 1), 70, 16, "null");
+        ui_label_init(label_group->label_power_vol[i], x_col1 + 10, 54 + 20 * (i + 1), 70, 16, "null");
 
         label_group->label_power_cur[i] = lv_label_create(page);
-        ui_label_init(label_group->label_power_cur[i], x_col2 + 10, 94 + 20 * (i + 1), 70, 16, "null");
+        ui_label_init(label_group->label_power_cur[i], x_col2 + 10, 54 + 20 * (i + 1), 70, 16, "null");
 
         label_group->label_power_th[i] = lv_label_create(page);
-        ui_label_init(label_group->label_power_th[i], x_col3 + 8, 94 + 20 * (i + 1), 70, 16, "NULL");
+        ui_label_init(label_group->label_power_th[i], x_col3 + 8, 54 + 20 * (i + 1), 57, 16, "NULL");
     }
 #endif
 }
 
 void ui_main_sample_data_group_rotate_init(lv_obj_t *page, sample_data_label_group_t *label_group)
 {
-    static lv_obj_t *line_v[8];
+    static lv_obj_t *line_v[10];
     static lv_obj_t *line_h[3];
 
     // Portrait 240-wide compact layout: Name | Vol | Cur | Lim
@@ -398,7 +343,7 @@ void ui_main_sample_data_group_rotate_init(lv_obj_t *page, sample_data_label_gro
     const int x_col2 = 130;
     const int x_col3 = 185;
 
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 9; i++)
     {
         line_v[i] = lv_line_create(page);
         lv_line_set_points(line_v[i], table_h_portrait_points, 2);
@@ -409,11 +354,11 @@ void ui_main_sample_data_group_rotate_init(lv_obj_t *page, sample_data_label_gro
         label_power_name[i] = lv_label_create(page);
         ui_label_init(label_power_name[i], x_name, 92 + 20 * i, 62, label_height, power_name[i]);
     }
-    line_v[7] = lv_line_create(page);
-    lv_line_set_points(line_v[7], table_h_portrait_points, 2);
-    lv_obj_set_pos(line_v[7], 5, 90 + 20 * 7);
-    lv_obj_set_size(line_v[7], 235, 2);
-    lv_obj_set_style_line_color(line_v[7], lv_color_hex(0x000000), LV_PART_MAIN);
+    line_v[9] = lv_line_create(page);
+    lv_line_set_points(line_v[9], table_h_portrait_points, 2);
+    lv_obj_set_pos(line_v[9], 5, 90 + 20 * 9);
+    lv_obj_set_size(line_v[9], 235, 2);
+    lv_obj_set_style_line_color(line_v[9], lv_color_hex(0x000000), LV_PART_MAIN);
 
     lv_obj_t *vol_name_label = lv_label_create(page);
     ui_label_init(vol_name_label, x_col1 + 2, 92, 55, label_height, " Vol");
@@ -427,22 +372,22 @@ void ui_main_sample_data_group_rotate_init(lv_obj_t *page, sample_data_label_gro
     line_h[0] = lv_line_create(page);
     lv_line_set_points(line_h[0], table_v_main_points, 2);
     lv_obj_set_pos(line_h[0], x_col1, 90);
-    lv_obj_set_size(line_h[0], 2, 141);
+    lv_obj_set_size(line_h[0], 2, 181);
     lv_obj_set_style_line_color(line_h[0], lv_color_hex(0x000000), LV_PART_MAIN);
 
     line_h[1] = lv_line_create(page);
     lv_line_set_points(line_h[1], table_v_main_points, 2);
     lv_obj_set_pos(line_h[1], x_col2, 90);
-    lv_obj_set_size(line_h[1], 2, 141);
+    lv_obj_set_size(line_h[1], 2, 181);
     lv_obj_set_style_line_color(line_h[1], lv_color_hex(0x000000), LV_PART_MAIN);
 
     line_h[2] = lv_line_create(page);
     lv_line_set_points(line_h[2], table_v_main_points, 2);
     lv_obj_set_pos(line_h[2], x_col3, 90);
-    lv_obj_set_size(line_h[2], 2, 141);
+    lv_obj_set_size(line_h[2], 2, 181);
     lv_obj_set_style_line_color(line_h[2], lv_color_hex(0x000000), LV_PART_MAIN);
 
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 8; i++)
     {
         label_group->label_power_vol[i] = lv_label_create(page);
         ui_label_init(label_group->label_power_vol[i], x_col1 + 2, 94 + 20 * (i + 1), 55, 16, "null");
@@ -605,37 +550,52 @@ void ui_refresh_protocol(const lcd_protocol_label_group_t *label_group, const lc
     ui_label_set_text(label_group->label_speed_lp, lcd_protocol->speed_lp);
     ui_label_set_text(label_group->label_state, lcd_protocol->state);
     ui_label_set_text(label_group->label_ipv4, lcd_protocol->ipv4);
+    if (label_group->label_version != NULL)
+    {
+        char version[48];
+        const uint32_t value = lcd_protocol->version[1];
+        snprintf(version, sizeof(version), "version: %x.%x.%x.%x",
+                 (unsigned int)((value >> 24) & 0xff), (unsigned int)((value >> 16) & 0xff),
+                 (unsigned int)((value >> 8) & 0xff), (unsigned int)(value & 0xff));
+        ui_label_set_text(label_group->label_version, version);
+    }
+    if (label_group->label_ipv4 != NULL)
+    {
+        const uint32_t color = network_display_state == 2U ? 0x16803C :
+                               network_display_state == 1U ? 0xB76A00 :
+                               network_display_state == 3U ? 0xC62828 : 0x64748B;
+        lv_obj_set_style_text_color(label_group->label_ipv4, lv_color_hex(color), LV_PART_MAIN);
+    }
 }
 
 void ui_refresh_firmware_version(const fw_version_label_group_t *version_group, const lcd_show_t *version_data)
 {
-    static char temp_str[100];
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[0] >> 24 & 0xff,
-            version_data->version[0] >> 16 & 0xff, version_data->version[0] >> 8 & 0xff, version_data->version[0] & 0xff);
-    ui_label_set_text(version_group->label_meter_bl_version, temp_str);
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[1] >> 24 & 0xff,
-            version_data->version[1] >> 16 & 0xff, version_data->version[1] >> 8 & 0xff, version_data->version[1] & 0xff);
-    ui_label_set_text(version_group->label_meter_version, temp_str);
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[2] >> 24 & 0xff,
-            version_data->version[2] >> 16 & 0xff, version_data->version[2] >> 8 & 0xff, version_data->version[2] & 0xff);
-    ui_label_set_text(version_group->label_main_bl_version, temp_str);
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[3] >> 24 & 0xff,
-            version_data->version[3] >> 16 & 0xff, version_data->version[3] >> 8 & 0xff, version_data->version[3] & 0xff);
-    ui_label_set_text(version_group->label_main_version, temp_str);
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[4] >> 24 & 0xff,
-            version_data->version[4] >> 16 & 0xff, version_data->version[4] >> 8 & 0xff, version_data->version[4] & 0xff);
-    ui_label_set_text(version_group->label_meter_hw_num, temp_str);
-
-    sprintf(temp_str, "v %x.%x.%x.%x", version_data->version[5] >> 24 & 0xff,
-            version_data->version[5] >> 16 & 0xff, version_data->version[5] >> 8 & 0xff, version_data->version[5] & 0xff);
-    ui_label_set_text(version_group->label_main_hw_num, temp_str);
-
-    ui_label_set_text(version_group->label_lubancat_ip, version_data->ipv4);
+    static const char *titles[4] = {"Power Board Version", "Interface Board 1 Version", "Interface Board 2 Version", "Linux Service Version"};
+    static const char hex[] = "0123456789abcdef";
+    for (uint8_t slot = 0; slot < 4U; ++slot) {
+        char hash[66];
+        for (uint8_t i = 0; i < 32U; ++i) {
+            hash[i * 2] = hex[version_data->firmware_checksum[slot][i] >> 4];
+            hash[i * 2 + 1] = hex[version_data->firmware_checksum[slot][i] & 15];
+        }
+        hash[64] = '\0';
+        char text[160];
+        if (slot < 3U) {
+            const uint8_t *crc = version_data->firmware_checksum[slot];
+            char crc_text[16];
+            snprintf(crc_text, sizeof(crc_text), "0x%02X%02X%02X%02X", crc[3], crc[2], crc[1], crc[0]);
+            snprintf(text, sizeof(text), "%s: %s\nCRC32: %s", titles[slot],
+                     version_data->firmware_version[slot][0] ? version_data->firmware_version[slot] : "--",
+                     version_data->firmware_valid[slot] ? crc_text : "Unavailable");
+            ui_label_set_text(version_group->identity[slot], text);
+            continue;
+        }
+        snprintf(text, sizeof(text), "%s: %s\nSHA-256:\n%.32s\n%s", titles[slot],
+                 version_data->firmware_version[slot][0] ? version_data->firmware_version[slot] : "--",
+                 version_data->firmware_valid[slot] ? hash : "Unavailable",
+                 version_data->firmware_valid[slot] ? hash + 32 : "");
+        ui_label_set_text(version_group->identity[slot], text);
+    }
 }
 
 void ui_main_protocol_init(lcd_show_t *lcd_protocol)
@@ -651,9 +611,10 @@ void ui_main_protocol_init(lcd_show_t *lcd_protocol)
 void ui_refresh_sample_data(const sample_data_label_group_t *label_group, const lcd_show_t *lcd_protocol)
 {
     static char temp_str[100];
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 8; i++)
     {
-        const float voltage = lcd_protocol->voltage[i];
+        /* Sampled voltage is in mV; the display formatter below uses V. */
+        const float voltage = lcd_protocol->voltage[i] / 1000.0f;
 
         if (isnan(voltage))
         {
@@ -678,7 +639,7 @@ void ui_refresh_sample_data(const sample_data_label_group_t *label_group, const 
         ui_label_set_text(label_group->label_power_vol[i], temp_str);
     }
 
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 8; i++)
     {
         if (isnan(lcd_protocol->current[i]))
         {
@@ -701,7 +662,11 @@ void ui_refresh_sample_data(const sample_data_label_group_t *label_group, const 
             sprintf(temp_str, "%.2f uA", lcd_protocol->current[i] * 1000);
         }
         ui_label_set_text(label_group->label_power_cur[i], temp_str);
-        sprintf(temp_str, "%.2f mA", lcd_protocol->threshold[i]);
+        if (bsp_lim_is_enabled() && isfinite(lcd_protocol->threshold[i]) &&
+            lcd_protocol->threshold[i] > 0.0)
+            sprintf(temp_str, "%.2f mA", lcd_protocol->threshold[i]);
+        else
+            snprintf(temp_str, sizeof(temp_str), "--");
         ui_label_set_text(label_group->label_power_th[i], temp_str);
     }
 
@@ -713,7 +678,8 @@ void ui_refresh_sample_data_page3(const sample_data_page3_label_group_t *label_g
     static char temp_str[100];
     for (int i = 6; i < 8; i++)
     {
-        const float voltage = lcd_protocol->voltage[i];
+        /* Sampled voltage is in mV; the display formatter below uses V. */
+        const float voltage = lcd_protocol->voltage[i] / 1000.0f;
 
         if (isnan(voltage))
         {
@@ -763,7 +729,11 @@ void ui_refresh_sample_data_page3(const sample_data_page3_label_group_t *label_g
             sprintf(temp_str, "%.2f uA", lcd_protocol->current[i]);
         }
         ui_label_set_text(label_group->label_power_cur[i - 6], temp_str);
-        sprintf(temp_str, "%.2f mA", lcd_protocol->threshold[i]);
+        if (bsp_lim_is_enabled() && isfinite(lcd_protocol->threshold[i]) &&
+            lcd_protocol->threshold[i] > 0.0)
+            sprintf(temp_str, "%.2f mA", lcd_protocol->threshold[i]);
+        else
+            snprintf(temp_str, sizeof(temp_str), "--");
         ui_label_set_text(label_group->label_power_th[i - 6], temp_str);
     }
 
@@ -798,6 +768,7 @@ void ui_set_network_info(lcd_show_t *lcd_show, uint8_t network_state,
     if (osMutexAcquire(show_mutexHandle, 20U) != osOK)
         return;
 
+    network_display_state = network_state;
     switch (network_state)
     {
     case 1U:
@@ -860,19 +831,91 @@ void ui_clean_screen(lv_obj_t *page)
 void ui_open_machine(open_machine_group_t *label_group)
 {
     page0 = lv_obj_create(NULL);
-    // lv_obj_set_style_bg_color(page0, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    // lv_obj_set_style_text_color(page0, lv_color_hex(0x000000), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(page0, lv_color_hex(0xF3F6FA), LV_PART_MAIN);
+    lv_obj_remove_flag(page0, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Persistent point arrays are required by lv_line_set_points(). */
+    static const lv_point_precise_t circuit_paths[4][4] = {
+        {{0, 0}, {38, 0}, {54, 16}, {90, 16}},
+        {{0, 0}, {0, 22}, {18, 40}, {60, 40}},
+        {{0, 0}, {30, 0}, {46, 16}, {46, 36}},
+        {{0, 0}, {22, 0}, {40, 18}, {76, 18}}
+    };
+    for (int corner = 0; corner < 4; corner++)
+    {
+        const lv_align_t align = corner == 0 ? LV_ALIGN_TOP_LEFT :
+                                 corner == 1 ? LV_ALIGN_TOP_RIGHT :
+                                 corner == 2 ? LV_ALIGN_BOTTOM_LEFT : LV_ALIGN_BOTTOM_RIGHT;
+        for (int lane = 0; lane < 2; lane++)
+        {
+            lv_obj_t *line = lv_line_create(page0);
+            lv_line_set_points(line, circuit_paths[corner], 4);
+            lv_obj_set_style_line_color(line, lv_color_hex(lane ? 0xC9DFF1 : 0x92BFE3), LV_PART_MAIN);
+            lv_obj_set_style_line_width(line, 2, LV_PART_MAIN);
+            lv_obj_align(line, align, (corner & 1) ? -12 - lane * 10 : 12 + lane * 10,
+                         corner < 2 ? 12 + lane * 12 : -12 - lane * 12);
+        }
+        lv_obj_t *chip = lv_obj_create(page0);
+        lv_obj_remove_style_all(chip);
+        lv_obj_set_size(chip, 18, 18);
+        lv_obj_set_style_radius(chip, 3, LV_PART_MAIN);
+        lv_obj_set_style_border_width(chip, 2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(chip, lv_color_hex(0x92BFE3), LV_PART_MAIN);
+        lv_obj_align(chip, align, (corner & 1) ? -18 : 18, corner < 2 ? 68 : -60);
+        for (int pin = 0; pin < 3; pin++)
+        {
+            lv_obj_t *pad = lv_obj_create(page0);
+            lv_obj_remove_style_all(pad);
+            lv_obj_set_size(pad, 5, 5);
+            lv_obj_set_style_radius(pad, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+            lv_obj_set_style_border_width(pad, 1, LV_PART_MAIN);
+            lv_obj_set_style_border_color(pad, lv_color_hex(0x5AA9E6), LV_PART_MAIN);
+            lv_obj_align(pad, align, (corner & 1) ? -44 - pin * 10 : 44 + pin * 10,
+                             corner < 2 ? 74 : -66);
+        }
+    }
+
+    /* Circuit-like accents, drawn with lightweight native objects. */
+    for (int i = 0; i < 3; i++)
+    {
+        lv_obj_t *trace = lv_obj_create(page0);
+        lv_obj_remove_style_all(trace);
+        lv_obj_set_size(trace, 45 + 18 * i, 2);
+        lv_obj_set_style_bg_color(trace, lv_color_hex(0xB8D9F5), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(trace, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_align(trace, LV_ALIGN_TOP_LEFT, 14, 28 + 12 * i);
+        lv_obj_t *dot = lv_obj_create(page0);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 6, 6);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0x5AA9E6), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_align(dot, LV_ALIGN_TOP_LEFT, 57 + 18 * i, 26 + 12 * i);
+        lv_obj_t *accent = lv_obj_create(page0);
+        lv_obj_remove_style_all(accent);
+        lv_obj_set_size(accent, 32 + 16 * i, 3);
+        lv_obj_set_style_bg_color(accent, lv_color_hex(0xB8D9F5), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(accent, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_align(accent, LV_ALIGN_BOTTOM_RIGHT, -14, -24 - 12 * i);
+    }
 
     label_group->label_logo = lv_label_create(page0);
-    lv_label_set_text(label_group->label_logo, "GC5.0");
+    lv_label_set_text(label_group->label_logo, "GCV5");
     lv_label_set_long_mode(label_group->label_logo, LV_LABEL_LONG_WRAP);
-    lv_obj_set_pos(label_group->label_logo, 90, 100);
-    lv_obj_set_size(label_group->label_logo, 200, 50);
+    lv_obj_set_size(label_group->label_logo, 220, 58);
+    lv_obj_set_style_text_align(label_group->label_logo, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(label_group->label_logo, lv_color_hex(0x1565C0), LV_PART_MAIN);
+    lv_obj_align(label_group->label_logo, LV_ALIGN_CENTER, 0, -6);
     static lv_style_t style1;
     lv_style_init(&style1);
     lv_style_set_text_font(&style1, &lv_font_montserrat_48);
 
     lv_obj_add_style(label_group->label_logo, &style1, LV_STATE_DEFAULT);
+    lv_obj_t *subtitle = lv_label_create(page0);
+    ui_label_init(subtitle, 0, 0, 200, 18, "POWER CONTROL");
+    lv_obj_set_style_text_color(subtitle, lv_color_hex(0x64748B), LV_PART_MAIN);
+    lv_obj_set_style_text_align(subtitle, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(subtitle, LV_ALIGN_CENTER, 0, 36);
 
     lv_screen_load_anim(page0, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
 }
@@ -890,6 +933,7 @@ void ui_main_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p_group,
     ui_main_protocol_init(lcd_protocol);
     ui_main_protocol_group_init(page1, p_group);
     ui_main_sample_data_group_init(page1, s_group);
+    ui_style_power_table(page1, s_group);
 }
 
 void ui_main_rotate_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p_group, sample_data_label_group_t *s_group)
@@ -904,6 +948,7 @@ void ui_main_rotate_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p
     ui_main_protocol_init(lcd_protocol);
     ui_main_protocol_group_rotate_init(rotate_page1, p_group);
     ui_main_sample_data_group_rotate_init(rotate_page1, s_group);
+    ui_style_power_table(rotate_page1, s_group);
 }
 
 void ui_page3_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p_group, sample_data_page3_label_group_t *s_group)
@@ -917,8 +962,9 @@ void ui_page3_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p_group
     // Main page widget initialization
 
     ui_main_protocol_init(lcd_protocol);
-    ui_main_protocol_group_init(page3, p_group);
-    ui_page3_sample_data_group_init(page3, s_group);
+    /* Keep the former ELVDD/ELVSS page available as a blank page. */
+    memset(p_group, 0, sizeof(*p_group));
+    memset(s_group, 0, sizeof(*s_group));
 }
 // Rotate
 void ui_page3_rotate_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *p_group, sample_data_page3_label_group_t *s_group)
@@ -932,12 +978,24 @@ void ui_page3_rotate_init(lcd_show_t *lcd_protocol, lcd_protocol_label_group_t *
 
     // Use the dedicated rotated layout functions
     ui_main_protocol_init(lcd_protocol);
-    ui_main_protocol_group_rotate_init(rotate_page3, p_group);
-    ui_page3_sample_data_group_rotate_init(rotate_page3, s_group);
+    memset(p_group, 0, sizeof(*p_group));
+    memset(s_group, 0, sizeof(*s_group));
 }
 void ui_sub_init(fw_version_label_group_t *version_group)
 {
     page2 = lv_obj_create(NULL);
+    lv_obj_set_size(page2, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_style_pad_all(page2, 0, LV_PART_MAIN);
+    memset(version_group, 0, sizeof(*version_group));
+    for (uint8_t slot = 0; slot < 4U; ++slot) {
+        version_group->identity[slot] = lv_label_create(page2);
+        lv_obj_set_pos(version_group->identity[slot], 4, 4 + slot * 48);
+        lv_obj_set_width(version_group->identity[slot], LV_HOR_RES - 12);
+        lv_obj_set_style_text_font(version_group->identity[slot], &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_label_set_text(version_group->identity[slot], "Query firmware versions from Linux");
+    }
+    return;
+#if 0 /* Old version/IP labels removed from this screen. */
     // lv_obj_add_flag(page2, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_size(page2, LV_HOR_RES, LV_VER_RES);
     // lv_obj_set_style_bg_color(page1, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
@@ -988,6 +1046,7 @@ void ui_sub_init(fw_version_label_group_t *version_group)
     // GC5.0 IP data label
     version_group->label_gc5_ip = lv_label_create(page2);
     ui_label_init(version_group->label_gc5_ip, x_line_5 + 160, y_line_5 + label_height * 2, 160, label_height, "0.0.0.0");
+#endif
 }
 // Rotate display
 

@@ -1,0 +1,37 @@
+    def _call(self, method, target, timeout):
+        if type(target) is not int or target not in (1, 2):
+            raise ValueError('STM32 target must be 1 or 2')
+        timeout = HalGtb._timeout(timeout)
+        if method not in ('read_version', 'a_rst_b_clk2', 'clk1'):
+            raise ValueError('Unsupported GTB operation')
+        from app.GTB.middle_board import shared_device
+        from app.GTB.spi_client.stm32_spi_gtb.client import Client, check_identity
+        from app.GTB.spi_client.stm32_spi_gtb.transport import Transport
+
+        # Reuse the HAL-owned SPI descriptor, settings and whole-session lock.
+        # New firmware accepts only CRC-protected 80-byte application frames.
+        with shared_device(target) as device:
+            client = Client(Transport(device, mode='app'))
+            info = check_identity(client.sync())
+            if info.get('mode') != 0:
+                raise RuntimeError('GTB is not in application mode')
+            if method == 'read_version':
+                return client.version()
+            # Never release or consume reports belonging to another owner.
+            if info.get('claimed') or info.get('queued') or info.get('overflow'):
+                raise RuntimeError('GTB is already owned or has pending reports; disconnect the GTB session first')
+            command = 0xF2 if method == 'a_rst_b_clk2' else 0xF3
+            with client.ownership():
+                client.command(bytes([0xB0, command] + [0] * 62))
+                deadline = time.monotonic() + timeout
+                while True:
+                    response = client.poll()
+                    if response is not None:
+                        if len(response) != 64 or response[:2] != bytes([0xB0, command]):
+                            raise IOError('GTB encapsulated response header/command mismatch')
+                        if response[2] != 0:
+                            raise GtbCommandError(command, response[2])
+                        return 0
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('GTB command report timed out')
+                    time.sleep(.005)

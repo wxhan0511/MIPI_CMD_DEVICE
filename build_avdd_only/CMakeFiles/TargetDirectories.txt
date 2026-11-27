@@ -1,0 +1,3 @@
+D:/Project/MIPI_Cmd_Device/build_avdd_only/CMakeFiles/build.elf.dir
+D:/Project/MIPI_Cmd_Device/build_avdd_only/CMakeFiles/edit_cache.dir
+D:/Project/MIPI_Cmd_Device/build_avdd_only/CMakeFiles/rebuild_cache.dir

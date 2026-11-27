@@ -12,9 +12,13 @@
 // The AIx mux-selected channel number is recorded in chx_flag
 volatile uint8_t ch0_flag = 8;
 volatile uint8_t ch1_flag = 8;
+volatile uint32_t adc_ch1_epoch;
+volatile uint32_t adc_ch0_epoch;
 volatile uint8_t ch2_flag = 8;
 volatile R_D_MODE r_d_mode = 0;
 static volatile rly_gear_state_t s_rly_gear_state = {0};
+/* Odd during a relay change; samples spanning a change are invalid. */
+volatile uint32_t adc_gear_epoch;
 const static uint8_t truth_table[8][3] = {
     {0, 0, 0}, // A2 A1 A0
     {0, 0, 1},
@@ -69,10 +73,14 @@ void bsp_rly_gear_set(TEST_CUR_GEAR gear, RLY_INDEX rly_index)
     // Bounds check to prevent out-of-range access
     if (rly_index >= VSN_RLY && rly_index < RLY_INDEX_MAX)
     {
+        if (gear == GEAR_uA && bsp_lim_is_enabled())
+            return;
+        ++adc_gear_epoch;
         // Perform the low-level hardware setting
         s_rly_gear_state.gear[rly_index] = gear;
 
         bsp_d_trigger_set_channel(&d_2, rly_index, gear);
+        ++adc_gear_epoch;
     }
 }
 
@@ -81,7 +89,7 @@ TEST_CUR_GEAR bsp_rly_gear_get(RLY_INDEX rly_index)
 {
     if (rly_index >= VSN_RLY && rly_index < RLY_INDEX_MAX)
     {
-        TEST_CUR_GEAR gear = bsp_d_trigger_get_channel_state(&d_2, rly_index);
+        return bsp_d_trigger_get_channel_state(&d_2, rly_index);
     }
     return GEAR_uA; // Default return
 }
@@ -168,19 +176,29 @@ void bsp_ads1256_ch0_select(const AI0_INDEX ai0_index)
 {
     if (ai0_index >= 0 && ai0_index < 8)
     {
+        if (ch0_flag == ai0_index) return;
+        ch0_flag = 8; /* External voltage MUX transition: no valid rail. */
+        ++adc_ch0_epoch;
         bsp_d_trigger_set_channel(&d_1, 7, truth_table[ai0_index][2]); // A0
         bsp_d_trigger_set_channel(&d_4, 0, truth_table[ai0_index][1]); // A1
         bsp_d_trigger_set_channel(&d_4, 1, truth_table[ai0_index][0]); // A2
                                                                        // EN always high
         ch0_flag = ai0_index;
+        ++adc_ch0_epoch; /* Even epoch: hardware selection is complete. */
     }
 }
 // ANCHOR -  ADS1256 AI1 mux-selected sampling channel
 //  @param power_index Power index
 void bsp_ads1256_ch1_select(const AI1_INDEX ai1_index)
 {
+#if defined(ADC_TEST_AVDD_ONLY)
+    if (ai1_index != 7) return;
+#endif
     if (ai1_index >= 0 && ai1_index < 8 && ai1_index != 1)
     {
+        if (ch1_flag == ai1_index) return;
+        ch1_flag = 8; /* Selection in progress; not a valid measurement path. */
+        ++adc_ch1_epoch;
         bsp_d_trigger_set_channel(&d_4, 2, truth_table[ai1_index][2]); // A0
         bsp_d_trigger_set_channel(&d_4, 3, truth_table[ai1_index][1]); // A1
         bsp_d_trigger_set_channel(&d_4, 4, truth_table[ai1_index][0]); // A2
@@ -191,6 +209,7 @@ void bsp_ads1256_ch1_select(const AI1_INDEX ai1_index)
 /* Clear the fault flag */
 void bsp_limit_current_reset()
 {
+    if (!bsp_lim_is_enabled()) return;
     bsp_d_trigger_set_channel(&d_5, 0, 0);
     bsp_delay_us(5);
     bsp_d_trigger_set_channel(&d_5, 0, 1);
@@ -209,9 +228,25 @@ void bsp_ads1256_ch2_select(const AI2_INDEX ai2_index)
     }
 }
 
+static volatile uint8_t limiter_enabled = 0U;
+
+uint8_t bsp_lim_is_enabled(void)
+{
+    return limiter_enabled;
+}
+
 void bsp_lim_rst_set(uint8_t state)
 {
+    /* The limiter is shared: even a disabled rail in uA range inhibits it. */
+    if (state != 0U)
+        for (unsigned i = VSN_RLY; i < RLY_INDEX_MAX; ++i)
+            if (s_rly_gear_state.gear[i] == GEAR_uA)
+            {
+                state = 0U;
+                break;
+            }
     bsp_d_trigger_set_channel(&d_5, 0, state);
+    limiter_enabled = state != 0U;
 }
 
 void bsp_24pin_select_pin(uint8_t pin_num)
@@ -226,9 +261,15 @@ void bsp_close_64pin_channel()
     }
 }
 
-void bsp_sel_test_freq_ch(uint8_t state)
+void bsp_sel_test_freq_ch(uint8_t te, uint8_t state)
 {
+    bsp_d_trigger_set_channel(&d_1, 6, 0);
+    if (te != 1 && te != 2)
+        return;
+    // U15: TE1 = S1 (pin 4), TE2 = S3 (pin 6); S2 is the 408D net.
+    // A2 is grounded. A1:A0 must be 00 for TE1, 10 for TE2.
     bsp_d_trigger_set_channel(&d_1, 0, 0);
+    bsp_d_trigger_set_channel(&d_1, 1, te == 2 ? 1 : 0);
     bsp_d_trigger_set_channel(&d_1, 6, state);
 }
 

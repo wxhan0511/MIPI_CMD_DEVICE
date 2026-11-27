@@ -1,0 +1,31 @@
+--- a/core/lua_engine_bindings.py
++++ b/core/lua_engine_bindings.py
+@@ -335,6 +335,8 @@
+         if power_obj:
+             g.power = _wrap(power_obj, "power")
+             g.HalPowerControl = (lambda: _wrap(power_obj, "power")) if getattr(self._eng, "native_execution", False) else power_obj.__class__
++            from hal.hal_gtb import GtbBoard
++            g.gtb_board = _wrap(GtbBoard(power_obj), "power")
+ 
+         drm_obj = self._eng.hal_objs.get("drm")
+         if drm_obj:
+--- a/core/lua_api_catalog.py
++++ b/core/lua_api_catalog.py
+@@ -7,4 +7,17 @@
+ LUA_API = [
++    {
++        "group": "gtb_board",
++        "items": [
++            {
++                "sig": "gtb_board.read_version(target[, timeout])",
++                "desc": "查询 GTB 板 STM32 固件版本；复用电源 SPI，总线互斥。",
++                "params": "target：1 或 2；timeout：每阶段同步等待超时，单位秒，默认 1。",
++                "returns": "版本字符串 a.b.c.d，取 64 字节应答的第 2～5 字节；超时或 IO 失败抛出异常。",
++                "example": "print('GTB1:', gtb_board.read_version(1))\nprint('GTB2:', gtb_board.read_version(2))",
++                "note": "发送 B0 F1 并补零到 64 字节；INT 低电平为忙，高电平为空闲。发送前后均等待高电平，不要求下降沿，再读取 64 字节。物理脚：CS1=16、CS2=18、INT1=38、INT2=40；38 脚需从原生 SPI CS0 复用释放。",
++            },
++        ],
++    },
+     {
+         "group": "rpc 仪器网关",
+         "items": [

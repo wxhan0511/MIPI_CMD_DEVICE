@@ -84,6 +84,11 @@ void widget_flush_timer_cb(const lv_timer_t *timer)
 	const lcd_show_t *show_buf = timer->user_data;
 	if (open_en == 1)
 	{
+		if (lcd_show.firmware_page_requested) {
+			lcd_show.firmware_page_requested = 0U;
+			current_page = PAGE_2;
+			lv_screen_load(page2);
+		}
 		lv_obj_t *active_screen = lv_screen_active();
 		if (active_screen == page1)
 		{

@@ -1,0 +1,29 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    fragment@0 {
+        target-path = "/backlight-dsi0";
+        __overlay__ { status = "disabled"; };
+    };
+    fragment@1 {
+        target-path = "/backlight-dsi1";
+        __overlay__ { status = "disabled"; };
+    };
+    fragment@2 {
+        target = <&pwm0>;
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "default";
+            pinctrl-0 = <&pwm0m2_pins>;
+        };
+    };
+    fragment@3 {
+        target = <&pwm1>;
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "default";
+            pinctrl-0 = <&pwm1m2_pins>;
+        };
+    };
+};

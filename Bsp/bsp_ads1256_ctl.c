@@ -74,7 +74,7 @@ static __IO double cali_r_value[7][3] = {
 /* Private function prototypes -----------------------------------------------*/
 
 /* Private functions ---------------------------------------------------------*/
-/* Wait for one new ADC result. At 50 SPS this normally takes at most 20 ms. */
+/* Wait for one new ADC result. At 15 SPS this normally takes about 66.7 ms on a fixed channel. */
 int wait_adc_one_round(uint32_t timeout_ms)
 {
     uint32_t t0 = HAL_GetTick();
@@ -324,6 +324,21 @@ rd_cleanup:
     return status;
 }
 
+/* Volatile b corrections in A: mA, uA low voltage, uA high voltage. */
+static float current_zero_b[8][3];
+static const uint8_t zero_relays[8] = {VCC_RLY, IOVCC_RLY, VSP_RLY, VSN_RLY, AVDD_RLY, VDD_RLY, ELVDD_RLY, ELVSS_RLY};
+static unsigned current_zero_slot(unsigned rail)
+{
+    if (bsp_rly_get_gear_isr(zero_relays[rail]) == GEAR_mA) return 0;
+    const int voltage = bsp_rly_get_last_voltage_isr(zero_relays[rail]);
+    return voltage > 2250 || voltage < -2250 ? 2 : 1;
+}
+void current_zero_commit(const float measured_ma[8])
+{
+    for (unsigned rail = 0; rail < 8; ++rail)
+        current_zero_b[rail][current_zero_slot(rail)] -= measured_ma[rail] / 1000.0f;
+}
+
 void sample_data_cali()
 {
     for (uint8_t i = 0; i < 8; i++)
@@ -343,6 +358,22 @@ void sample_data_cali()
         const uint8_t sample_ch_sel = latest_sample_ch_sel[i];
 
         sel_cali_param(i, sample_ch_sel, &offset, &gain);
+        /* Select per-rail calibration and the active zero offset. */
+        int rail = -1;
+        if (i >= 3 && i <= 6) rail = i - 3;
+        else if (i == 7) rail = 5;
+        else if (i == 1 && sample_ch_sel == 7) rail = 4;
+        else if (i == 1 && sample_ch_sel == 2) rail = 6;
+        else if (i == 1 && sample_ch_sel == 3) rail = 7;
+        if (rail >= 0)
+        {
+            const uint8_t relays[] = {VCC_RLY, IOVCC_RLY, VSP_RLY, VSN_RLY,
+                                      AVDD_RLY, VDD_RLY, ELVDD_RLY, ELVSS_RLY};
+            if (bsp_rly_get_gear_isr(relays[rail]) == GEAR_mA) {
+                calibration_ma2_select((uint8_t)rail, raw_sample, &gain, &offset);
+            }
+            offset += current_zero_b[rail][current_zero_slot(rail)];
+        }
 
         if (r_d_mode == R_MODE && i == 2 && sample_ch_sel == 0)
         {

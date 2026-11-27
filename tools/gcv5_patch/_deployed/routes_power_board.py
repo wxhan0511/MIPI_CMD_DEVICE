@@ -8,8 +8,8 @@ from core.logger import logger
 from core.power_board_update import (
     PB_FLASH_MAX,
     PowerBoardUpdateError,
-    get_power_board_updater,
 )
+from core.power_board_runtime import get_power_board_updater
 from web.auth import login_required, roles_allowed
 from web.routes import api_bp
 

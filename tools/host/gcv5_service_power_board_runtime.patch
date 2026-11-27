@@ -1,0 +1,24 @@
+--- a/core/runtime_worker.py
++++ b/core/runtime_worker.py
+@@ -166,6 +166,9 @@
+                 return dispatcher.dispatch(command, request.get('params'), request.get('context'))
+             if lane != 'control':
+                 raise ValueError('Internal operation requires control socket')
++            if kind == 'power_board':
++                from core.power_board_runtime import handle_power_board
++                return handle_power_board(request, engine)
+             if kind == 'info':
+                 return dict(context=dispatcher.context, service_id=engine.job_control.service_id,
+                     running={s:getattr(engine,s+'_running') for s in engine.LUA_SLOTS},
+--- a/web/routes/power_board.py
++++ b/web/routes/power_board.py
+@@ -8,9 +8,9 @@
+ from core.power_board_update import (
+     PB_FLASH_MAX,
+     PowerBoardUpdateError,
+-    get_power_board_updater,
+ )
++from core.power_board_runtime import get_power_board_updater
+ from web.auth import login_required, roles_allowed
+ from web.routes import api_bp
+ 

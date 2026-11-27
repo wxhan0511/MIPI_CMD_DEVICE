@@ -30,6 +30,7 @@ typedef enum
 {
     GET_ID = 0x10,
     GET_SW_VERSION = 0x11,
+    SET_FIRMWARE_IDENTITY = 0x35, /* slot 0..3, valid, version[20], checksum[32] */
     VOL_SET = 0x12,
     LIM_SET = 0x13,
     ALL_POWER_EN = 0x14,
@@ -45,7 +46,6 @@ typedef enum
     SEL_PIN_PN = 0x1E,
     GET_24PIN_VOLTAGE = 0x1F,
     SEL_LIM_GEAR = 0x20,
-    SET_BACKLIGHT_CURRENT = 0x21,
     READ_DA_DATA = 0x22,
     READ_AD_DATA = 0x23,
     WRITE_CALI_DATA = 0x24,
@@ -56,6 +56,14 @@ typedef enum
     GET_PANEL_EVENT = 0x29,
     ACK_PANEL_EVENT = 0x2A,
     SET_POWER_EN_SEQUENCE = 0x2B,
+    WRITE_CALI_GROUP = 0x2C, /* [group:1=voltage,2=legacy mA,3=uA,4=mA2,5=mA3][packet][10 float32] */
+    BACKLIGHT_ON = 0x34, /* channel 1/2, status 0/1; on uses default level 10 */
+    ZERO_CURRENT = 0x2E, /* Eight rails, current ranges; RAM-only offset adjustment. */
+    WRITE_CALI_CHANNEL = 0x2F, /* group, rail, 4 or 8 float32 */
+    GET_MCU_ID = 0x30, /* 'ID', version 1, UID words and DBGMCU_IDCODE */
+    SET_BACKLIGHT_PWM = 0x31, /* channel u8, frequency u32 LE, duty u16 LE (0.01%) */
+    SET_POWER_DISABLE_SEQUENCE = 0x32, /* Same full-state/us encoding as EN. */
+    SET_ALL_CURRENT_LIMIT = 0x33, /* Eight float32 thresholds; 0x19 is GET_RESISTANCE. */
     NORMAL_LOOP_EVENT = 0xFF
 } vol_cur_control_cmd_type;
 
@@ -149,7 +157,7 @@ void task_sample_task_mutex_acquire(void);
 void task_sample_panel_event_post(panel_event_type_t event_type);
 osStatus_t task_sample_task_mutex_try_acquire(void);
 void task_sample_task_mutex_release(void);
-void meter_wait_v_c_ready(uint8_t sample_id, uint8_t type);
+bool meter_wait_v_c_ready(uint8_t sample_id, uint8_t type);
 
 /* ==================== 7. End of header guard ==================== */
 #endif /* _TASK_SAMPLE_H_ */

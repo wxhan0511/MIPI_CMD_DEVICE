@@ -89,11 +89,15 @@ void bsp_init()
     printf(" calibration loading...\r\n");
     printf("==================================================\r\n\r\n");
     calibration_load();
+    calibration_ma2_load();
     power_set_defaults();
     calibration_save();
     print_all_calibration_data();
     /*-------------ADC START---------------------------*/
-    bsp_init_adc_system();
+    if (bsp_init_adc_system() != HAL_OK) {
+        dev_vol.fault = 3;
+        printf("ADC startup failed\r\n");
+    }
     /*-------------ADC END---------------------------*/
 
     /*-------------DAC and LIMIT CURRENT START----------*/
@@ -102,10 +106,8 @@ void bsp_init()
 
     /*-------------DAC and LIMIT CURRENT END------------*/
     /*-------------PWM START----------------*/
-    bsp_led_pwm_init(47);   // step1
-    bsp_blasi_pwm_init(10); // step1
-    enableTim1PWMOutput();  // step2
-    enableTim2PWMOutput();  // step2
+    bsp_backlight_set(1, 0);
+    bsp_backlight_set(2, 0);
 
     bsp_lim_rst_set(1);
     /*-------------PWM END----------------*/
@@ -114,6 +116,90 @@ void bsp_init()
     // test_ccp();
     /*-------------CCP END----------------*/
     MIPI_CMD_INFO("------------- bsp init finish -------------\r\n");
+}
+
+void bsp_backlight_set(uint8_t channel, uint8_t level)
+{
+    GPIO_InitTypeDef gpio = {0};
+    if (channel == 1)
+    {
+        if (htim1.Instance != NULL)
+        {
+            disableTim1CaptureCompareInterrupt();
+            disableTim1PWMOutput();
+        }
+        if (level != 0)
+        {
+            bsp_led_pwm_init(level);
+            /* Backlight is continuous, unlike enableTim1PWMOutput's burst
+             * mode whose first update interrupt stops the timer. */
+            __HAL_TIM_DISABLE_IT(&htim1, TIM_IT_UPDATE);
+            __HAL_TIM_CLEAR_IT(&htim1, TIM_IT_UPDATE);
+            HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
+            return;
+        }
+        __HAL_RCC_GPIOE_CLK_ENABLE();
+        gpio.Pin = LED_PWM_IN;
+    }
+    else
+    {
+        if (htim2.Instance != NULL) disableTim2PWMOutput();
+        if (level != 0) { bsp_blasi_pwm_init(level); enableTim2PWMOutput(); return; }
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        gpio.Pin = PWM_BLASI;
+    }
+    GPIO_TypeDef *port = channel == 1 ? LED_PWM_IN_GPIO_Port : PWM_BLASI_GPIO_Port;
+    HAL_GPIO_WritePin(port, gpio.Pin, GPIO_PIN_RESET);
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = GPIO_PULLDOWN;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(port, &gpio);
+}
+
+/* duty is pin HIGH time in 0.01%; TIM1 CH3N is complementary. */
+HAL_StatusTypeDef bsp_backlight_pwm(uint8_t channel, uint32_t frequency, uint16_t duty,
+                                   uint32_t *clock, uint16_t *divider, uint16_t *period, uint16_t *high)
+{
+    if ((channel != 1 && channel != 2) || frequency < 1 || frequency > 1000000 || duty > 10000)
+        return HAL_ERROR;
+    RCC_ClkInitTypeDef clocks;
+    uint32_t latency;
+    HAL_RCC_GetClockConfig(&clocks, &latency);
+    uint32_t clk = channel == 1 ? HAL_RCC_GetPCLK2Freq() : HAL_RCC_GetPCLK1Freq();
+    uint32_t apb = channel == 1 ? clocks.APB2CLKDivider : clocks.APB1CLKDivider;
+    if (apb != RCC_HCLK_DIV1) clk *= 2U;
+    uint32_t div = (uint32_t)(((uint64_t)clk + (uint64_t)frequency * 65535U - 1U) /
+                             ((uint64_t)frequency * 65535U));
+    if (div < 1U) div = 1U;
+    if (div > 65535U) return HAL_ERROR;
+    uint64_t denominator = (uint64_t)frequency * div;
+    uint32_t ticks = (uint32_t)(((uint64_t)clk + denominator / 2U) / denominator);
+    if (ticks < 2U || ticks > 65535U) return HAL_ERROR;
+    uint32_t high_ticks = (ticks * (uint32_t)duty + 5000U) / 10000U;
+    bsp_backlight_set(channel, 0);
+    *clock = clk; *divider = div; *period = ticks; *high = high_ticks;
+    if (high_ticks == 0 || high_ticks == ticks)
+    {
+        HAL_GPIO_WritePin(channel == 1 ? LED_PWM_IN_GPIO_Port : PWM_BLASI_GPIO_Port,
+                          channel == 1 ? LED_PWM_IN : PWM_BLASI,
+                          high_ticks == 0 ? GPIO_PIN_RESET : GPIO_PIN_SET);
+        return HAL_OK;
+    }
+    TIM_HandleTypeDef *timer = channel == 1 ? &htim1 : &htim2;
+    HAL_TIM_IC_DeInit(timer);
+    HAL_TIM_PWM_DeInit(timer);
+    if (channel == 1)
+    {
+        TIM1_PWM_Init(ticks, div, ticks - high_ticks);
+        /* Continuous hardware PWM: no interrupt on each PWM period. */
+        return HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
+    }
+    else
+    {
+        TIM2_PWM_Init(ticks, div, high_ticks);
+        return HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_4);
+    }
+    return HAL_OK;
 }
 
 void bsp_led_pwm_init(uint8_t pulse)
@@ -350,6 +436,8 @@ void cali_zero(void)
     uint8_t data_type = 1; // cur
     for (int8_t gear = 1; gear >= 0; gear--)
     {
+        if (gear == GEAR_uA && bsp_lim_is_enabled())
+            continue; /* Do not calibrate the uA slot using an inhibited relay. */
         bsp_rly_gear_set_all(gear);
         for (uint8_t usr_idx = 0; usr_idx < 8; usr_idx++)
         {

@@ -10,6 +10,7 @@ at zero, so it must never be used as the final programming image.
 from __future__ import annotations
 
 import argparse
+import json
 import struct
 import sys
 import zlib
@@ -84,6 +85,12 @@ def main() -> int:
     args.app_out.parent.mkdir(parents=True, exist_ok=True)
     args.factory_out.parent.mkdir(parents=True, exist_ok=True)
     args.app_out.write_bytes(app)
+    args.app_out.with_suffix('.identity.json').write_text(json.dumps({
+        'schema': 'gcv5-app-crc32-v1',
+        'version': '.'.join(map(str, app[APP_META_OFFSET:APP_META_OFFSET + 4])),
+        'size': len(app), 'crc_range': [0, APP_META_OFFSET],
+        'crc32': f'{crc:08X}', 'crc_offset': APP_CRC_OFFSET,
+    }, indent=2) + '\n', encoding='utf-8')
 
     factory = bytearray(b"\xFF" * BOOT_SLOT_SIZE)
     factory[: len(boot)] = boot

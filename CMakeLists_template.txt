@@ -62,6 +62,10 @@ add_link_options(-mcpu=${mcpu} -mthumb -mthumb-interwork)
 add_link_options(-T $${LINKER_SCRIPT})
 
 add_executable($${PROJECT_NAME}.elf $${SOURCES} $${LINKER_SCRIPT})
+option(ADC_TEST_FIXED_CURRENT_PGA64 "Build fixed x64 current PGA diagnostic firmware" OFF)
+if(ADC_TEST_FIXED_CURRENT_PGA64)
+    set_property(SOURCE Bsp/bsp_ads1256.c APPEND PROPERTY COMPILE_DEFINITIONS ADC_TEST_FIXED_CURRENT_PGA64)
+endif()
 
 set(HEX_FILE $${PROJECT_BINARY_DIR}/$${PROJECT_NAME}.hex)
 set(BIN_FILE $${PROJECT_BINARY_DIR}/$${PROJECT_NAME}.bin)

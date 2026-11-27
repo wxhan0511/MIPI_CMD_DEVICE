@@ -58,6 +58,9 @@ typedef StaticQueue_t osStaticMessageQDef_t;
 void bsp_init();
 void bsp_CCP_Init(void);
 void bsp_led_pwm_init(uint8_t pulse);
+void bsp_backlight_set(uint8_t channel, uint8_t level);
+HAL_StatusTypeDef bsp_backlight_pwm(uint8_t channel, uint32_t frequency, uint16_t duty,
+                                   uint32_t *clock, uint16_t *divider, uint16_t *period, uint16_t *high);
 void bsp_blasi_pwm_init(uint8_t pulse);
 void cali_zero(void);
 #endif // BSP_H

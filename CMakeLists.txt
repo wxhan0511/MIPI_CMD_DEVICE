@@ -76,6 +76,15 @@ add_link_options(-mcpu=cortex-m4 -mthumb -mthumb-interwork)
 add_link_options(-T ${LINKER_SCRIPT})
 
 add_executable(build.elf ${SOURCES} ${LINKER_SCRIPT})
+set_property(TARGET build.elf APPEND PROPERTY LINK_DEPENDS ${LINKER_SCRIPT} ${CMAKE_SOURCE_DIR}/tools/finalize_firmware.py)
+option(ADC_TEST_AVDD_ONLY "Lock ADC to AVDD current for diagnostics" OFF)
+if(ADC_TEST_AVDD_ONLY)
+    target_compile_definitions(build.elf PRIVATE ADC_TEST_AVDD_ONLY=1)
+endif()
+option(ADC_TEST_FIXED_CURRENT_PGA64 "Build fixed x64 current PGA diagnostic firmware" OFF)
+if(ADC_TEST_FIXED_CURRENT_PGA64)
+    set_property(SOURCE Bsp/bsp_ads1256.c APPEND PROPERTY COMPILE_DEFINITIONS ADC_TEST_FIXED_CURRENT_PGA64)
+endif()
 
 set(FW_VERSION "0.0.0.1")
 set(RAW_BIN_FILE ${PROJECT_BINARY_DIR}/build.raw.bin)
@@ -101,6 +110,7 @@ add_custom_command(TARGET build.elf POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -I binary -O ihex --change-addresses 0x08010000 ${BIN_FILE} ${HEX_FILE}
         COMMAND ${CMAKE_OBJCOPY} -I binary -O ihex --change-addresses 0x08000000 ${FACTORY_BIN_FILE} ${FACTORY_HEX_FILE}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BIN_FILE} ${RELEASE_APP_BIN}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_BINARY_DIR}/build.identity.json ${PROJECT_BINARY_DIR}/GC5_MIPI_CMD_DEVICE_Firmware_V${FW_VERSION}.identity.json
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HEX_FILE} ${RELEASE_APP_HEX}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FACTORY_BIN_FILE} ${RELEASE_FACTORY_BIN}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FACTORY_HEX_FILE} ${RELEASE_FACTORY_HEX}

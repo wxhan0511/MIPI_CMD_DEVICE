@@ -46,6 +46,7 @@ BSP_STATUS com_handle_spi(const uint8_t *rx, uint8_t *tx)
             g_sample_task.cmd_type = request_cmd;
             // printf("rx g_sample_task.cmd_type:%x\r\n", g_sample_task.cmd_type);
             g_sample_task.cmd_status = POWER_CMD_STATUS_SUCCESS;
+            memset(meter_tx_buf, 0, SPI2_SLAVE_TX_LEN);
             // Process the command --------------------
             // printf("COM: waiting for sample task\r\n");
             task_com_suspend();
@@ -79,8 +80,8 @@ BSP_STATUS com_handle_spi(const uint8_t *rx, uint8_t *tx)
                     /* Keep the communication path alive until the host has
                        clocked out the ACK. Shut down only the DUT power rails;
                        the level shifter is still needed by the bootloader. */
-                    disableTim1PWMOutput();
-                    disableTim2PWMOutput();
+                    bsp_backlight_set(1, 0);
+                    bsp_backlight_set(2, 0);
                     bsp_power_all_disable();
                     osDelay(10);
                     Boot_RequestUpgrade();

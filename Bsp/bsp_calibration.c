@@ -25,6 +25,158 @@
 /*==================== 4. Global variables ====================*/
 calibration_manager_t g_calibration_manager = {0};
 
+/* Preserve the existing Flash layout. Two extension slots are selected by the
+ * CRC-protected reserved words in the original calibration record. */
+#define MA2_MAGIC 0x4D413202UL
+#define MA3_MAGIC 0x4D413303UL
+#define MA2_SLOT(n) (W25Q256_CALIBRATION_START + 0x2000UL + (n) * 0x1000UL)
+static float ma2_values[64];
+static bool ma2_loaded;
+static bool ma3_active;
+
+HAL_StatusTypeDef calibration_channel_save(uint8_t group, uint8_t rail, const float *v)
+{
+    if (rail >= 8 || (group != 1 && group != 3 && group != 5)) return HAL_ERROR;
+    unsigned count = group == 5 ? 8 : 4;
+    for (unsigned i = 0; i < count; ++i)
+        if (!isfinite(v[i]) || fabsf(v[i]) > 1e12f ||
+            (i < (group == 5 ? 6U : 4U) && i % 2 == 0 && fabsf(v[i]) < 1e-12f)) return HAL_ERROR;
+    calibration_data_t *cal = &g_calibration_manager.data;
+    if (group == 5)
+    {
+        /* Initialize other rails from their active fit; never invent identity coefficients. */
+        float merged[64];
+        float *legacy_k[] = {&cal->ad_data.ch3_gain, &cal->ad_data.ch4_gain, &cal->ad_data.ch5_gain, &cal->ad_data.ch6_gain,
+            &cal->ad_data.ch1_gain[7], &cal->ad_data.ch7_gain, &cal->ad_data.ch1_gain[2], &cal->ad_data.ch1_gain[3]};
+        float *legacy_b[] = {&cal->ad_data.ch3_offset, &cal->ad_data.ch4_offset, &cal->ad_data.ch5_offset, &cal->ad_data.ch6_offset,
+            &cal->ad_data.ch1_offset[7], &cal->ad_data.ch7_offset, &cal->ad_data.ch1_offset[2], &cal->ad_data.ch1_offset[3]};
+        for (unsigned r = 0; r < 8; ++r)
+        {
+            float *m = &merged[r*8];
+            if (ma2_loaded && cal->reserved[0] == MA3_MAGIC)
+                memcpy(m, &ma2_values[r*8], 8*sizeof(float));
+            else if (ma2_loaded && cal->reserved[0] == MA2_MAGIC)
+            {
+                const float *old = &ma2_values[r*5];
+                m[0]=m[2]=old[0]; m[1]=m[3]=old[1]; m[4]=old[2]; m[5]=old[3];
+                m[6]=old[4]-fmaxf(1.0f, fabsf(old[4])*0.01f); m[7]=old[4];
+            }
+            else
+            {
+                m[0]=m[2]=m[4]=*legacy_k[r]; m[1]=m[3]=m[5]=*legacy_b[r]; m[6]=0; m[7]=1;
+            }
+        }
+        memcpy(&merged[rail*8], v, 8*sizeof(float));
+        return calibration_ma3_save(merged);
+    }
+    static calibration_data_t previous;
+    previous = *cal;
+    if (group == 1)
+    {
+        float *k[] = {&cal->da_data.vcc_set_gain,&cal->da_data.iovcc_set_gain,&cal->da_data.vsp_set_gain,&cal->da_data.vsn_set_gain,
+            &cal->da_data.avdd_set_gain,&cal->da_data.vdd_set_gain,&cal->da_data.elvdd_set_gain,&cal->da_data.elvss_set_gain};
+        float *b[] = {&cal->da_data.vcc_set_offset,&cal->da_data.iovcc_set_offset,&cal->da_data.vsp_set_offset,&cal->da_data.vsn_set_offset,
+            &cal->da_data.avdd_set_offset,&cal->da_data.vdd_set_offset,&cal->da_data.elvdd_set_offset,&cal->da_data.elvss_set_offset};
+        const uint8_t mux[] = {0,1,7,3,6,4,5,2};
+        *k[rail]=v[0]; *b[rail]=v[1]; cal->ad_data.ch0_gain[mux[rail]]=v[2]*1000; cal->ad_data.ch0_offset[mux[rail]]=v[3];
+    }
+    else
+    {
+        float *k0[] = {&cal->ad_data.ch3_gain_ua,&cal->ad_data.ch4_gain_ua,&cal->ad_data.ch5_gain_ua,&cal->ad_data.ch6_gain_ua,
+            &cal->ad_data.ch1_gain_ua[7],&cal->ad_data.ch7_gain_ua,&cal->ad_data.ch1_gain_ua[2],&cal->ad_data.ch1_gain_ua[3]};
+        float *b0[] = {&cal->ad_data.ch3_offset_ua,&cal->ad_data.ch4_offset_ua,&cal->ad_data.ch5_offset_ua,&cal->ad_data.ch6_offset_ua,
+            &cal->ad_data.ch1_offset_ua[7],&cal->ad_data.ch7_offset_ua,&cal->ad_data.ch1_offset_ua[2],&cal->ad_data.ch1_offset_ua[3]};
+        float *k1[] = {&cal->ad_data.ch3_gain_ua1,&cal->ad_data.ch4_gain_ua1,&cal->ad_data.ch5_gain_ua1,&cal->ad_data.ch6_gain_ua1,
+            &cal->ad_data.ch1_gain_ua1[7],&cal->ad_data.ch7_gain_ua1,&cal->ad_data.ch1_gain_ua1[2],&cal->ad_data.ch1_gain_ua1[3]};
+        float *b1[] = {&cal->ad_data.ch3_offset_ua1,&cal->ad_data.ch4_offset_ua1,&cal->ad_data.ch5_offset_ua1,&cal->ad_data.ch6_offset_ua1,
+            &cal->ad_data.ch1_offset_ua1[7],&cal->ad_data.ch7_offset_ua1,&cal->ad_data.ch1_offset_ua1[2],&cal->ad_data.ch1_offset_ua1[3]};
+        if (v[0] <= 0 || v[2] <= 0) return HAL_ERROR;
+        *k0[rail]=v[0]; *b0[rail]=v[1]; *k1[rail]=v[2]; *b1[rail]=v[3];
+    }
+    HAL_StatusTypeDef result = calibration_save();
+    if (result != HAL_OK) *cal = previous;
+    return result;
+}
+
+static bool ma2_valid(const float *v)
+{
+    for (unsigned i = 0; i < 40; ++i)
+        if (!isfinite(v[i]) || fabsf(v[i]) > 1e12f)
+            return false;
+    for (unsigned i = 0; i < 8; ++i)
+        if (v[i*5] <= 1e-12f || v[i*5+2] <= 1e-12f)
+            return false;
+    return true;
+}
+
+static bool ma3_valid(const float *v)
+{
+    for (unsigned i = 0; i < 64; ++i)
+        if (!isfinite(v[i]) || fabsf(v[i]) > 1e12f) return false;
+    for (unsigned i = 0; i < 8; ++i)
+        if (v[i*8] <= 1e-12f || v[i*8+2] <= 1e-12f || v[i*8+4] <= 1e-12f ||
+            v[i*8+6] >= v[i*8+7]) return false;
+    return true;
+}
+
+void calibration_ma2_load(void)
+{
+    calibration_data_t *cal = &g_calibration_manager.data;
+    ma2_loaded = false;
+    if ((cal->reserved[0] != MA2_MAGIC && cal->reserved[0] != MA3_MAGIC) || cal->reserved[2] > 1)
+        return;
+    ma3_active = cal->reserved[0] == MA3_MAGIC;
+    unsigned size = (ma3_active ? 64 : 40)*sizeof(float);
+    bsp_flash_read((uint8_t *)ma2_values, MA2_SLOT(cal->reserved[2]), size);
+    ma2_loaded = (ma3_active ? ma3_valid(ma2_values) : ma2_valid(ma2_values)) &&
+        calibration_calculate_crc32((uint8_t *)ma2_values, size) == cal->reserved[1];
+    printf("[CALI] ma%u Flash load: %s\r\n", ma3_active ? 3 : 2, ma2_loaded ? "OK" : "INVALID - legacy fallback");
+}
+
+static HAL_StatusTypeDef calibration_ma_save(const float *values, bool three)
+{
+    if (!(three ? ma3_valid(values) : ma2_valid(values))) return HAL_ERROR;
+    unsigned size = (three ? 64 : 40)*sizeof(float);
+    calibration_data_t *cal = &g_calibration_manager.data;
+    uint32_t old_reserved[4];
+    memcpy(old_reserved, cal->reserved, sizeof(old_reserved));
+    const uint32_t slot = (cal->reserved[0] == MA2_MAGIC || cal->reserved[0] == MA3_MAGIC) ? (cal->reserved[2] ^ 1U) : 0;
+    if (slot > 1) return HAL_ERROR;
+    float verify[64];
+    if (!bsp_flash_write((uint8_t *)values, MA2_SLOT(slot), size)) return HAL_ERROR;
+    bsp_flash_read((uint8_t *)verify, MA2_SLOT(slot), size);
+    if (memcmp(values, verify, size) != 0) return HAL_ERROR;
+    cal->reserved[0] = three ? MA3_MAGIC : MA2_MAGIC;
+    cal->reserved[1] = calibration_calculate_crc32((uint8_t *)verify, size);
+    cal->reserved[2] = slot;
+    if (calibration_save() != HAL_OK)
+    {
+        memcpy(cal->reserved, old_reserved, sizeof(old_reserved));
+        return HAL_ERROR;
+    }
+    memcpy(ma2_values, verify, size);
+    ma3_active = three;
+    ma2_loaded = true;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef calibration_ma2_save(const float values[40]) { return calibration_ma_save(values, false); }
+HAL_StatusTypeDef calibration_ma3_save(const float values[64]) { return calibration_ma_save(values, true); }
+
+bool calibration_ma2_select(uint8_t rail, float raw, float *gain, float *offset)
+{
+    if (!ma2_loaded || (g_calibration_manager.data.reserved[0] != MA2_MAGIC &&
+        g_calibration_manager.data.reserved[0] != MA3_MAGIC) || rail >= 8)
+        return false;
+    const float *v = &ma2_values[rail*(ma3_active ? 8 : 5)];
+    /* Single global mA fit. Retain Flash/wire layout for host compatibility;
+     * the new host writes identical K/B into every slot. No AD thresholds. */
+    (void)raw;
+    *gain = v[0];
+    *offset = v[1];
+    return true;
+}
+
 /*==================== 5. Static private variables ====================*/
 static uint8_t cal_buffer[sizeof(calibration_data_t) + 256]; // Buffer for Flash operations
 static const float vi[20][2] = {
@@ -364,6 +516,51 @@ HAL_StatusTypeDef calibration_load(void)
 void print_all_calibration_data(void)
 {
     calibration_data_t *cal = &g_calibration_manager.data;
+    /* Match PC print_coefficients: physical rail order, stored float32 units. */
+    const char *names[] = {"VCC", "IOVCC", "VSP", "VSN", "AVDD", "VDD", "ELVDD", "ELVSS"};
+    if (ma2_loaded && cal->reserved[0] == MA3_MAGIC)
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            const float *v = &ma2_values[i*8];
+            printf("[CALI] ma3 %s tiny_gain=%.9g tiny_offset=%.9g low_gain=%.9g low_offset=%.9g high_gain=%.9g high_offset=%.9g threshold1_V=%.9g threshold2_V=%.9g\r\n",
+                   names[i], v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        }
+    if (ma2_loaded && cal->reserved[0] == MA2_MAGIC)
+        for (unsigned i = 0; i < 8; ++i)
+            printf("[CALI] ma2 %s low_gain=%.9g low_offset=%.9g high_gain=%.9g high_offset=%.9g threshold_V=%.9g\r\n",
+                   names[i], ma2_values[i*5], ma2_values[i*5+1], ma2_values[i*5+2], ma2_values[i*5+3], ma2_values[i*5+4]);
+    const uint8_t voltage_map[] = {0, 1, 7, 3, 6, 4, 5, 2};
+    const float dac[][2] = {
+        {cal->da_data.vcc_set_gain, cal->da_data.vcc_set_offset},
+        {cal->da_data.iovcc_set_gain, cal->da_data.iovcc_set_offset},
+        {cal->da_data.vsp_set_gain, cal->da_data.vsp_set_offset},
+        {cal->da_data.vsn_set_gain, cal->da_data.vsn_set_offset},
+        {cal->da_data.avdd_set_gain, cal->da_data.avdd_set_offset},
+        {cal->da_data.vdd_set_gain, cal->da_data.vdd_set_offset},
+        {cal->da_data.elvdd_set_gain, cal->da_data.elvdd_set_offset},
+        {cal->da_data.elvss_set_gain, cal->da_data.elvss_set_offset}
+    };
+#define CURRENT_PAIRS(suffix) { \
+    {cal->ad_data.ch3_gain##suffix, cal->ad_data.ch3_offset##suffix}, \
+    {cal->ad_data.ch4_gain##suffix, cal->ad_data.ch4_offset##suffix}, \
+    {cal->ad_data.ch5_gain##suffix, cal->ad_data.ch5_offset##suffix}, \
+    {cal->ad_data.ch6_gain##suffix, cal->ad_data.ch6_offset##suffix}, \
+    {cal->ad_data.ch1_gain##suffix[7], cal->ad_data.ch1_offset##suffix[7]}, \
+    {cal->ad_data.ch7_gain##suffix, cal->ad_data.ch7_offset##suffix}, \
+    {cal->ad_data.ch1_gain##suffix[2], cal->ad_data.ch1_offset##suffix[2]}, \
+    {cal->ad_data.ch1_gain##suffix[3], cal->ad_data.ch1_offset##suffix[3]} }
+    const float currents[3][8][2] = {CURRENT_PAIRS(), CURRENT_PAIRS(_ua), CURRENT_PAIRS(_ua1)};
+#undef CURRENT_PAIRS
+    const char *kinds[] = {"current_ma", "current_ua", "current_ua_high"};
+    printf("\r\n[CALI] Boot parameters: dac=mV, adc_v=mV/V+mV, current=A/V+A\r\n");
+    for (uint8_t i = 0; i < 8; ++i)
+        printf("[CALI] dac %s gain=%.9g offset=%.9g\r\n", names[i], dac[i][0], dac[i][1]);
+    for (uint8_t i = 0; i < 8; ++i)
+        printf("[CALI] adc_v %s gain=%.9g offset=%.9g\r\n", names[i],
+               cal->ad_data.ch0_gain[voltage_map[i]], cal->ad_data.ch0_offset[voltage_map[i]]);
+    for (uint8_t k = 0; k < 3; ++k)
+        for (uint8_t i = 0; i < 8; ++i)
+            printf("[CALI] %s %s gain=%.9g offset=%.9g\r\n", kinds[k], names[i], currents[k][i][0], currents[k][i][1]);
     M_SPI_DEBUG("\r\n==================== All Cali Value Print ====================\r\n");
     // 1. Header Info
     M_SPI_DEBUG("[Header Info]\r\n");

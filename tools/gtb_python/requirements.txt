@@ -1,0 +1,2 @@
+# Only live USB access requires this; offline tools use Python's standard library.
+hidapi>=0.14,<0.16

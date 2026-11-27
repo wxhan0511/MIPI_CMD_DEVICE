@@ -38,7 +38,8 @@ uint8_t bsp_power_en_latch_to_user(uint8_t data)
 
 power_en_seq_result_t bsp_power_en_sequence_validate(const uint8_t *frame, uint16_t len)
 {
-    if (!frame || len < 4 || frame[0] != 0xA0 || frame[1] != 0x2B || frame[2] != 1)
+    if (!frame || len < 4 || frame[0] != 0xA0 ||
+        (frame[1] != 0x2B && frame[1] != 0x32) || frame[2] != 1)
         return POWER_EN_SEQ_BAD_FORMAT;
     uint8_t n = frame[3];
     if (!n || n > POWER_EN_SEQ_MAX_EVENTS) return POWER_EN_SEQ_BAD_COUNT;

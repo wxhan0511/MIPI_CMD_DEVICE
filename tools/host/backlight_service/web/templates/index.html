@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GCV5 服务控制台 V{{ config.VERSION }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='lib/codemirror/codemirror.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='lib/codemirror/theme/material-darker.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='lib/codemirror/addon/dialog/dialog.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='lib/codemirror/addon/fold/foldgutter.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='editor_fold.css') }}">
+</head>
+<body>
+  <div class="app-container">
+    <div id="context-menu" class="context-menu" style="display:none;">
+      <div class="menu-item" data-action="new-file" data-write="1">新建文件</div>
+      <div class="menu-item" data-action="new-folder" data-write="1">新建文件夹</div>
+      <div class="menu-item" data-action="rename" data-write="1">重命名</div>
+      <div class="menu-separator" data-write="1"></div>
+      <div class="menu-item" data-action="copy">复制</div>
+      <div class="menu-item" data-action="cut" data-write="1">剪切</div>
+      <div class="menu-item" data-action="paste" data-write="1">粘贴</div>
+      <div class="menu-item" data-action="duplicate" data-write="1">复制一份</div>
+      <div class="menu-item" data-action="copy-to-local">复制到本地</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" data-action="upload" data-write="1">上传到此处</div>
+      <div class="menu-item" data-action="download">下载</div>
+      <div class="menu-separator" data-write="1"></div>
+      <div class="menu-item delete" data-action="delete" data-write="1">删除</div>
+    </div>
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <span class="titlebar-mark" aria-hidden="true"></span>
+        <span class="titlebar-app">GCV5</span>
+        <span class="titlebar-title">服务控制台</span>
+        <span class="titlebar-ver">v{{ config.VERSION }}</span>
+      </div>
+      <nav class="titlebar-nav">
+        <a href="/lua_docs" target="_blank" class="titlebar-link">Lua 指令</a>
+        <a href="/" class="titlebar-link">引导页</a>
+      </nav>
+    </header>
+    <div class="actionbar" role="toolbar">
+      <div class="tb-group">
+        <button type="button" class="tb-btn tb-run" id="run-lua-btn" title="运行 (前台)">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.25 2.6v10.8L13.4 8 4.25 2.6z"/></svg>
+          <span class="tb-label">运行</span>
+        </button>
+        <button type="button" class="tb-btn tb-debug" id="debug-lua-btn" title="调试运行 (F5)：命中断点或停在第一行">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a2.5 2.5 0 0 0-2.45 2H4.2L3.4 4.9A3.7 3.7 0 0 0 2.5 7.4V8H1v1h1.5v1.5H1v1h1.5A4 4 0 0 0 6.4 15H7v-2.5h2V15h.6A4 4 0 0 0 13.5 11.5H15v-1h-1.5V9H15V8h-1.5v-.6a3.7 3.7 0 0 0-.9-2.5l-.8-1.4h-1.35A2.5 2.5 0 0 0 8 1.5zm0 1a1.5 1.5 0 0 1 1.45 1.1H6.55A1.5 1.5 0 0 1 8 2.5zM5 7.2a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6zm6 0a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6z"/></svg>
+          <span class="tb-label">调试</span>
+        </button>
+        <button type="button" class="tb-btn tb-stop is-hidden" id="stop-lua-btn" title="停止前台运行 (Shift+F5)">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><rect fill="currentColor" x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+          <span class="tb-label">停止</span>
+        </button>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button type="button" class="tb-btn tb-continue" id="continue-lua-btn" title="继续 (F8 / F5)：唤醒断点或调试暂停">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2.5 2.4v11.2h1.4V2.4H2.5zm3.2.4v10.4L14 8 5.7 2.8z"/></svg>
+          <span class="tb-label">继续</span>
+          <span class="tb-badge is-hidden" id="continue-lua-badge"></span>
+        </button>
+        <button type="button" class="tb-btn" id="step-over-lua-btn" title="单步跳过 (F10)" disabled>
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2.2 8a5.8 5.8 0 0 1 9.3-4.6V2.1h1.3v4.2H8.6V5H10A4.5 4.5 0 1 0 11.7 10h1.4A5.8 5.8 0 0 1 2.2 8zm10.3-6.2 2.4 2.4-2.4 2.4-.9-.9 1.5-1.5-1.5-1.5.9-.9z"/></svg>
+          <span class="tb-label">单步</span>
+        </button>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button type="button" class="tb-btn tb-run" id="run-bg-btn" title="后台运行 (bg)">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 3h7.5L14 6.5V13H3V3zm7.2.8V7h3.1L10.2 3.8zM4.4 8.2v4.6L11 10.5 4.4 8.2z"/></svg>
+          <span class="tb-label">后台</span>
+        </button>
+        <button type="button" class="tb-btn tb-stop is-hidden" id="stop-bg-btn" title="停止后台">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><rect fill="currentColor" x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+          <span class="tb-label">停后台</span>
+        </button>
+        <button type="button" class="tb-btn tb-run" id="run-bg2-btn" title="后台 2 运行 (bg2)">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 2.5h7.2L13 6.2V8H4.8V13H2V2.5zm6.9.9V6.4h3L8.9 3.4zM6.2 9.2h8.3v1.2H9.6v3.4H8.2v-3.4H6.2V9.2z"/></svg>
+          <span class="tb-label">后台2</span>
+        </button>
+        <button type="button" class="tb-btn tb-stop is-hidden" id="stop-bg2-btn" title="停止后台 2">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><rect fill="currentColor" x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+          <span class="tb-label">停后台2</span>
+        </button>
+        <button type="button" class="tb-btn tb-stop" id="stop-all-lua-btn" title="停止前台与两个后台槽">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2.5 2.5h5v5h-5v-5zm6 0h5v5h-5v-5zm-6 6h5v5h-5v-5zm7.1.9 1.4-1.4.9.9-1.4 1.4 1.4 1.4-.9.9-1.4-1.4-1.4 1.4-.9-.9 1.4-1.4-1.4-1.4.9-.9 1.4 1.4z"/></svg>
+          <span class="tb-label">全停</span>
+        </button>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button type="button" class="tb-btn" id="save-file-btn" title="保存">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2.5 2.5h8.2L13.5 5.3V13.5h-11V2.5zm1.3 1.2v3.4h7.2V3.7H3.8zm0 8.6h8.4V8.2H3.8v4.1zM5 9.3h6v1.2H5V9.3z"/></svg>
+          <span class="tb-label">保存</span>
+        </button>
+        <button type="button" class="tb-btn" id="format-file-btn" title="格式化 (Shift+Alt+F)">
+          <svg class="tb-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 3.2h12v1.2H2V3.2zm0 4.2h8v1.2H2V7.4zm0 4.2h12v1.2H2v-1.2zm10.2-5.5 1.8 1.8-1.8 1.8-.9-.9.9-.9-.9-.9.9-.9z"/></svg>
+          <span class="tb-label">格式化</span>
+        </button>
+      </div>
+    </div>
+    <div id="root-status" class="notice-bar">
+      <span id="status-text">服务器未以 Root 运行，硬件操作将使用 Mock 模式</span>
+      <span id="hal-mode-badge">MODE: UNKNOWN</span>
+    </div>
+    <div class="main-content">
+      <div class="file-explorer-panel" style="width: 200px; flex: 0 0 200px;">
+        <div class="panel-header">
+          <span class="sidebar-title">资源管理器</span>
+          <div class="file-actions">
+            <button id="new-file-btn" class="icon-btn" title="新建文件">＋</button>
+            <button id="new-folder-btn" class="icon-btn" title="新建文件夹">▣</button>
+            <button id="refresh-files-btn" class="icon-btn" title="刷新">↻</button>
+            <button id="ws-search-btn" class="icon-btn" title="在文件中搜索 (Ctrl+Shift+F)">⌕</button>
+            <button id="upload-btn" class="icon-btn" title="上传文件">↑</button>
+            <input type="file" id="file-upload-input" multiple style="display: none;">
+          </div>
+        </div>
+        <div class="file-filter-wrap">
+          <input type="text" id="file-filter" class="file-filter-input" placeholder="过滤文件..." autocomplete="off">
+        </div>
+        <div class="explorer-pane" id="local-explorer-pane">
+          <div class="file-list file-tree" id="file-list" tabindex="0"></div>
+        </div>
+        <div class="explorer-global" id="global-explorer">
+          <div class="explorer-section-header">
+            <span>全局库</span>
+            <span class="readonly-badge">只读</span>
+          </div>
+          <div class="explorer-pane">
+            <div class="file-list file-tree readonly" id="global-file-list" tabindex="0"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sidebar-resizer" id="sidebar-resizer"></div>
+      <div class="editor-container-wrapper">
+        <div id="ws-search-panel" class="ws-search-panel is-hidden">
+          <div class="ws-search-bar">
+            <input type="text" id="ws-search-input" placeholder="在工作区搜索内容…" autocomplete="off">
+            <label class="ws-search-opt"><input type="checkbox" id="ws-search-global"> 含全局库</label>
+            <button type="button" class="icon-btn" id="ws-search-close" title="关闭">×</button>
+          </div>
+          <div id="ws-search-status" class="ws-search-status"></div>
+          <div id="ws-search-results" class="ws-search-results"></div>
+        </div>
+        <div class="editor-panel">
+          <div class="editor-tabs" id="editor-tabs"></div>
+          <textarea id="lua-code"></textarea>
+          <div id="debug-locals" class="debug-locals" hidden>
+            <div class="debug-locals-title">局部变量</div>
+            <div id="debug-locals-body" class="debug-locals-body"></div>
+          </div>
+        </div>
+        <div class="console-panel">
+          <div class="console-header">
+            <div class="console-tabs">
+              <div class="console-tab active" data-target="console-output">运行输出</div>
+              <div class="console-tab" data-target="bg-console-output">后台运行输出</div>
+              <div class="console-tab" data-target="bg2-console-output">后台2输出</div>
+            </div>
+            <div class="console-controls">
+              <input type="text" id="log-search" placeholder="搜索日志..." class="log-search-input">
+              <button id="clear-logs-btn" class="icon-btn" title="清空当前日志">🗑️</button>
+            </div>
+          </div>
+          <div id="console-output" class="console-content active log-virtual-container"></div>
+          <div id="bg-console-output" class="console-content log-virtual-container"></div>
+          <div id="bg2-console-output" class="console-content log-virtual-container"></div>
+        </div>
+      </div>
+      <div class="editor-resizer" id="editor-resizer"></div>
+      <div class="config-panel" id="right-config-panel">
+        <div class="console-header">
+          <div class="console-tabs">
+            <div class="console-tab active" data-right-target="config-content">硬件配置</div>
+            <div class="console-tab" data-right-target="pattern-content">Pattern</div>
+            <div class="console-tab" data-right-target="chart-content">数据图表</div>
+          </div>
+          <div class="console-controls" style="padding-right: 10px;">
+            <button id="refresh-chart-btn-right" class="icon-btn" title="从当前 CSV 刷新图表" style="display:none;">📊</button>
+          </div>
+        </div>
+
+        <div id="config-content" class="right-panel-content active">
+          <!-- Timing Section -->
+          <div class="panel-section timing-section">
+            <div class="panel-header">
+              <span>⏱️ 时序配置</span>
+              <div>
+                <span id="calc-fps" class="calc-badge">0.00 Hz</span>
+                <span id="calc-speed" class="calc-badge">0.00 Gbps</span>
+              </div>
+            </div>
+            <div class="timing-grid">
+              <div class="timing-group">
+                <label>Pixel Clock (kHz)</label>
+                <input id="pixel-clock" data-config type="number" value="400000">
+              </div>
+              <div class="timing-group">
+                <label>MIPI Lanes</label>
+                <input id="mipi-lane" data-config type="number" value="4">
+              </div>
+              <div class="timing-group">
+                <label>Pixel Format</label>
+                <select id="pixel-format" data-config>
+                  <option value="0" selected>RGB888</option>
+                  <option value="1">RGB666</option>
+                  <option value="2">RGB666 Packed</option>
+                  <option value="3">RGB565</option>
+                </select>
+              </div>
+              <div class="timing-group">
+                <label>Protocol</label>
+                <select id="mipi-protocol" data-config>
+                  <option value="MIPI_DPHY_Cmd" selected>Cmd</option>
+                  <option value="MIPI_DPHY_Video">Video</option>
+                </select>
+              </div>
+            </div>
+            
+            <div class="timing-details">
+              <div class="timing-col">
+                <h4>Horizontal</h4>
+                <div class="timing-row"><label>Sync</label><input id="h-sync" data-config type="number" value="4"></div>
+                <div class="timing-row"><label>Back Porch</label><input id="h-bp" data-config type="number" value="8"></div>
+                <div class="timing-row"><label>Active</label><input id="h-adr" data-config type="number" value="1952"></div>
+                <div class="timing-row"><label>Front Porch</label><input id="h-fp" data-config type="number" value="8"></div>
+              </div>
+              <div class="timing-col">
+                <h4>Vertical</h4>
+                <div class="timing-row"><label>Sync</label><input id="v-sync" data-config type="number" value="4"></div>
+                <div class="timing-row"><label>Back Porch</label><input id="v-bp" data-config type="number" value="8"></div>
+                <div class="timing-row"><label>Active</label><input id="v-adr" data-config type="number" value="1600"></div>
+                <div class="timing-row"><label>Front Porch</label><input id="v-fp" data-config type="number" value="16"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Power Section -->
+          <div class="panel-section power-section">
+            <div class="panel-header">
+              <span>⚡ 电源配置</span>
+              <button class="pill-button small" id="power-read-all">读取全部</button>
+              <button class="pill-button small" id="power-zero-current" title="空载时对八路当前挡位临时校零，重启恢复">校零</button>
+              <span id="power-zero-result" role="status"></span>
+            </div>
+            <div class="power-grid">
+              {% for name in ['VCC','IOVCC','VSP','VSN','AVDD','VDD','ELVDD','ELVSS'] %}
+              <div class="power-card" data-rail="{{ name }}">
+                <div class="power-header">
+                  <span class="power-name">{{ name }}</span>
+                  <select id="power-{{name}}-en" class="power-en" data-config>
+                    <option value="0" selected>OFF</option>
+                    <option value="1">ON</option>
+                  </select>
+                </div>
+                <div class="power-body">
+                  <div class="power-row">
+                    <span class="power-k">设定</span>
+                    <label class="power-field">
+                      <input id="power-{{name}}-voltage" data-config type="number" value="0" title="电压 (mV)">
+                      <span class="power-unit">mV</span>
+                    </label>
+                    <label class="power-field">
+                      <input id="power-{{name}}-limit" data-config type="number" value="0" title="限流 (mA)">
+                      <span class="power-unit">mA</span>
+                    </label>
+                  </div>
+                  <div class="power-row power-row-read">
+                    <span class="power-k">实测</span>
+                    <div class="power-field power-read">
+                      <button type="button" class="icon-btn-small" data-power="{{name}}" data-metric="voltage" title="读取电压">V</button>
+                      <input id="power-{{name}}-voltage-out" readonly class="read-val" placeholder="—">
+                    </div>
+                    <div class="power-field power-read">
+                      <button type="button" class="icon-btn-small" data-power="{{name}}" data-metric="current" title="读取电流">I</button>
+                      <input id="power-{{name}}-current-out" readonly class="read-val" placeholder="—">
+                    </div>
+                  </div>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+
+          <!-- Meter Section -->
+          <div class="panel-section meter-section">
+            <div class="panel-header">📏 万用表</div>
+            <div class="meter-grid">
+              <!-- Freq -->
+              <div class="meter-card">
+                <div class="meter-title">Frequency (Hz)</div>
+                <div class="meter-controls">
+                  <input id="meter-freq-val" type="number" value="0" style="width: 60px;">
+                  <button class="icon-btn-small" id="meter-freq-set">Set</button>
+                  <button class="icon-btn-small" id="meter-freq-get">Read</button>
+                </div>
+                <div id="meter-freq-out" class="meter-out">-</div>
+              </div>
+              <!-- Voltage -->
+              <div class="meter-card">
+                <div class="meter-title">Voltage (Pin)</div>
+                <div class="meter-controls">
+                  <input id="meter-volt-pin" type="number" value="1" style="width: 40px;">
+                  <button class="icon-btn-small" id="meter-volt-get">Read</button>
+                </div>
+                <div id="meter-volt-out" class="meter-out">-</div>
+              </div>
+              <!-- Resistance -->
+              <div class="meter-card">
+                <div class="meter-title">Resistance (P-N)</div>
+                <div class="meter-controls">
+                  <input id="meter-res-p" type="number" value="1" style="width: 30px;">
+                  <input id="meter-res-n" type="number" value="2" style="width: 30px;">
+                  <button class="icon-btn-small" id="meter-res-get">Read</button>
+                </div>
+                <div id="meter-res-out" class="meter-out">-</div>
+              </div>
+              <!-- Diode -->
+              <div class="meter-card">
+                <div class="meter-title">Diode (P-N)</div>
+                <div class="meter-controls">
+                  <input id="meter-dio-p" type="number" value="1" style="width: 30px;">
+                  <input id="meter-dio-n" type="number" value="2" style="width: 30px;">
+                  <button class="icon-btn-small" id="meter-dio-get">Read</button>
+                </div>
+                <div id="meter-dio-out" class="meter-out">-</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pattern-content" class="right-panel-content">
+          <div class="panel-section pattern-section">
+            <div class="panel-header">
+              <span>固定 Pattern 生成</span>
+              <button type="button" class="pill-button small" id="pattern-fill-timing-btn" title="用当前时序的 Active 分辨率">填入时序分辨率</button>
+            </div>
+            <div class="pattern-form">
+              <div class="pattern-row">
+                <label>分辨率</label>
+                <input id="pattern-width" type="number" min="8" max="4096" value="1952">
+                <span class="pattern-x">×</span>
+                <input id="pattern-height" type="number" min="8" max="4096" value="1600">
+              </div>
+              <div class="pattern-row">
+                <label>类型</label>
+                <select id="pattern-kind">
+                  <option value="colorbar">彩条</option>
+                  <option value="solid">纯色</option>
+                  <option value="checker">棋盘格</option>
+                  <option value="grayramp">水平灰阶</option>
+                  <option value="vgrayramp">垂直灰阶</option>
+                  <option value="grid">网格</option>
+                  <option value="crosshair">十字</option>
+                </select>
+              </div>
+              <div class="pattern-row" id="pattern-solid-row" hidden>
+                <label>颜色</label>
+                <input id="pattern-color" type="color" value="#ff0000">
+                <div class="pattern-swatches" id="pattern-swatches"></div>
+              </div>
+              <div class="pattern-row" id="pattern-cell-row" hidden>
+                <label>格子</label>
+                <input id="pattern-cell" type="number" min="2" max="512" value="32">
+                <span class="pattern-hint">px</span>
+              </div>
+              <div class="pattern-actions">
+                <button type="button" class="pill-button" id="pattern-save-btn">生成到图库</button>
+                <button type="button" class="pill-button" id="pattern-show-btn">显示</button>
+              </div>
+              <div class="pattern-status" id="pattern-status"></div>
+            </div>
+          </div>
+
+          <div class="panel-section image-section">
+            <div class="panel-header">
+              <span>图片管理</span>
+              <div class="image-toolbar-actions">
+                <label class="image-sort-wrap" title="排序方式">
+                  <span>排序</span>
+                  <select id="image-sort-select" class="image-sort-select">
+                    <option value="custom">自定义</option>
+                    <option value="name">名称 A-Z</option>
+                    <option value="name-desc">名称 Z-A</option>
+                    <option value="mtime-desc">时间新→旧</option>
+                    <option value="mtime">时间旧→新</option>
+                    <option value="size-desc">大小大→小</option>
+                    <option value="size">大小小→大</option>
+                  </select>
+                </label>
+                <button type="button" class="image-tool-btn" id="image-new-folder-btn" title="新建文件夹">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1 1.2H13A1.5 1.5 0 0 1 14.5 4.7v7.8A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5v-9z"/><path fill="var(--bg-panel)" d="M7.2 8.2V6.5h1.6v1.7h1.7v1.6H8.8v1.7H7.2V9.8H5.5V8.2h1.7z"/></svg>
+                  <span>新建</span>
+                </button>
+                <button type="button" class="image-tool-btn" id="image-upload-btn" title="上传到当前文件夹">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 2.2 4.6 5.6h2.1V10h2.6V5.6h2.1L8 2.2zM3 12.2h10V14H3v-1.8z"/></svg>
+                  <span>上传</span>
+                </button>
+                <button type="button" class="image-tool-btn" id="image-refresh-btn" title="刷新">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.2 8A5.2 5.2 0 1 1 8 2.8V1.2A6.8 6.8 0 1 0 14.8 8h-1.6zm-4-6.2v4.4l3.2-2.2A5.1 5.1 0 0 0 9.2 1.8z"/></svg>
+                  <span>刷新</span>
+                </button>
+                <input type="file" id="image-upload-input" accept="image/*,.bin" multiple style="display: none;">
+              </div>
+            </div>
+            <div class="image-pathbar">
+              <svg class="image-pathbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 4.2A1.7 1.7 0 0 1 3.2 2.5h2.6l1.1 1.3h5.9A1.7 1.7 0 0 1 14.5 5.5v6.3a1.7 1.7 0 0 1-1.7 1.7H3.2a1.7 1.7 0 0 1-1.7-1.7V4.2z"/></svg>
+              <div class="image-breadcrumb" id="image-breadcrumb"></div>
+              <span class="image-pathbar-hint">单击插入路径 · 双击上屏</span>
+            </div>
+            <div class="image-navigation" aria-label="图库切图">
+              <button type="button" class="image-tool-btn" id="image-prev-btn" title="上一张并上屏（←）" aria-keyshortcuts="ArrowLeft" disabled>← 上一张</button>
+              <button type="button" class="image-tool-btn" id="image-next-btn" title="下一张并上屏（→）" aria-keyshortcuts="ArrowRight" disabled>下一张 →</button>
+              <span class="image-navigation-status" id="image-navigation-status" role="status" aria-live="polite">正在加载…</span>
+              <span class="image-navigation-hint">← / → 切图上屏 · 首尾循环</span>
+            </div>
+            <div class="image-upload-progress" id="image-upload-progress" hidden>
+              <div class="image-upload-progress-meta">
+                <span id="image-upload-progress-text">上传中…</span>
+                <span id="image-upload-progress-pct">0%</span>
+              </div>
+              <div class="image-upload-progress-track">
+                <div class="image-upload-progress-bar" id="image-upload-progress-bar"></div>
+              </div>
+            </div>
+            <div class="image-grid" id="image-list-container">
+              <!-- Images will be loaded here -->
+            </div>
+          </div>
+        </div>
+
+        <div id="chart-content" class="right-panel-content">
+          <div id="multi-chart-container" style="display: flex; flex-direction: column; gap: 20px;">
+            <!-- 动态生成的图表将放置在这里 -->
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer class="editor-statusbar" id="editor-statusbar">
+      <div class="editor-status-left">
+        <span id="editor-status-path">未命名</span>
+        <span id="editor-status-ro" class="editor-status-ro" hidden>只读</span>
+      </div>
+      <div class="editor-status-right">
+        <span id="editor-status-lang">Lua</span>
+        <span id="editor-status-cursor">Ln 1, Col 1</span>
+      </div>
+    </footer>
+  </div>
+  <script src="{{ url_for('static', filename='lib/codemirror/codemirror.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/mode/lua/lua.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/mode/javascript/javascript.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/edit/matchbrackets.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/edit/closebrackets.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/selection/active-line.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/comment/comment.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/dialog/dialog.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/search/searchcursor.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/search/search.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/search/jump-to-line.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='lua_format.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/fold/foldcode.js') }}"></script>
+  <script src="{{ url_for('static', filename='lib/codemirror/addon/fold/foldgutter.js') }}"></script>
+  <script src="{{ url_for('static', filename='lua_fold.js') }}"></script>
+  <script src="{{ url_for('static', filename='cm_setup.js') }}"></script>
+  <script src="{{ url_for('static', filename='lua_intel.js') }}"></script>
+  <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

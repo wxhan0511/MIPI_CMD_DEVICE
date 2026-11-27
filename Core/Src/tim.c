@@ -20,6 +20,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "tim.h"
 #include "stm32f4xx_hal_tim_ex.h"
+#include <math.h>
+#include <stdio.h>
 /* Private variables ---------------------------------------------------------*/
 /* Timer handler declaration */
 TIM_HandleTypeDef htim1;
@@ -34,6 +36,96 @@ TIM_SlaveConfigTypeDef sSlaveConfig;
 volatile uint32_t uwDutyCycle = 0;
 volatile uint32_t uwFrequency = 0;
 volatile uint8_t get_freq_flag = 0;
+static volatile uint32_t tim1_ovf_cnt = 0U;
+float measured_frequency_hz = 0.0f;
+float measured_duty_percent = NAN;
+uint8_t measured_duty_status = 2;
+
+#define DUTY_SAMPLE_COUNT 16U
+static volatile uint8_t duty_active, duty_error, duty_count;
+static volatile uint32_t duty_period[DUTY_SAMPLE_COUNT], duty_high[DUTY_SAMPLE_COUNT];
+static uint32_t duty_rise, duty_fall;
+static uint8_t duty_have_rise, duty_have_fall, duty_discard;
+
+static void duty_edge(uint32_t timestamp, uint8_t rising)
+{
+  if (!rising)
+  {
+    if (duty_have_rise)
+    {
+      if (duty_have_fall)
+        duty_error = 1;
+      duty_fall = timestamp;
+      duty_have_fall = 1;
+    }
+    return;
+  }
+  if (duty_have_rise)
+  {
+    uint32_t period = timestamp - duty_rise;
+    uint32_t high = duty_fall - duty_rise;
+    if (!duty_have_fall || period == 0 || high == 0 || high >= period)
+      duty_error = 1;
+    else if (duty_discard)
+      duty_discard--;
+    else if (duty_count < DUTY_SAMPLE_COUNT)
+    {
+      duty_period[duty_count] = period;
+      duty_high[duty_count] = high;
+      duty_count++;
+    }
+  }
+  duty_rise = timestamp;
+  duty_have_rise = 1;
+  duty_have_fall = 0;
+}
+
+/* Both TIM1 IRQ vectors use one snapshot, including pending overflow.
+ * Equal IRQ priorities prevent the two handlers from nesting. */
+int TIM1_Duty_IRQHandler(void)
+{
+  if (!duty_active)
+    return 0;
+  uint32_t sr = TIM1->SR;
+  // Do not acknowledge a new capture absent from the status snapshot.
+  uint32_t fall = (sr & TIM_SR_CC1IF) ? TIM1->CCR1 : 0;
+  uint32_t rise = (sr & TIM_SR_CC2IF) ? TIM1->CCR2 : 0;
+  uint32_t now = TIM1->CNT;
+  uint32_t base = tim1_ovf_cnt * 65536U;
+  if ((sr | TIM1->SR) & (TIM_SR_CC1OF | TIM_SR_CC2OF))
+    duty_error = 1;
+  // Reading SR then CCR clears capture flags; clear only sampled UIF/OF.
+  TIM1->SR = ~(sr & (TIM_SR_UIF | TIM_SR_CC1OF | TIM_SR_CC2OF));
+  if (sr & TIM_SR_UIF)
+  {
+    if (fall <= now) fall += 65536U;
+    if (rise <= now) rise += 65536U;
+    tim1_ovf_cnt++;
+  }
+  fall += base;
+  rise += base;
+  if ((sr & (TIM_SR_CC1IF | TIM_SR_CC2IF)) == (TIM_SR_CC1IF | TIM_SR_CC2IF))
+  {
+    if ((int32_t)(fall - rise) < 0)
+    {
+      duty_edge(fall, 0);
+      duty_edge(rise, 1);
+    }
+    else
+    {
+      duty_edge(rise, 1);
+      duty_edge(fall, 0);
+    }
+  }
+  else if (sr & TIM_SR_CC1IF) duty_edge(fall, 0);
+  else if (sr & TIM_SR_CC2IF) duty_edge(rise, 1);
+  if (duty_error || duty_count >= DUTY_SAMPLE_COUNT)
+  {
+    TIM1->DIER = 0;
+    TIM1->CR1 &= ~TIM_CR1_CEN;
+  }
+  return 1;
+}
 
 /* Supports duty-cycle computation across overflow */
 static volatile uint32_t last_ccr1 = 0U;
@@ -41,7 +133,6 @@ static volatile uint32_t last_ccr1_ovf = 0U;
 static volatile uint8_t last_ccr1_valid = 0U;
 
 /* Timer mode and overflow counting */
-static volatile uint32_t tim1_ovf_cnt = 0U;
 
 /* Raw capture data record */
 typedef struct
@@ -589,42 +680,174 @@ void TIM1_GateMode_Init(void)
   __HAL_TIM_ENABLE_IT(&htim1, TIM_IT_UPDATE);
 }
 /**
- * @brief Full-scale adaptive frequency measurement (gate method, 2 MHz - 50 MHz)
+ * @brief Frequency counting over a measured CPU-cycle interval; restores TIM1.
  * @return 0: success, -1: timeout
  */
-int Measure_Frequency_Adaptive(void)
+int Measure_Frequency_Gated(void)
 {
-  // Force capture interrupts off
-  HAL_NVIC_DisableIRQ(TIM1_CC_IRQn);
-  __HAL_TIM_DISABLE_IT(&htim1, TIM_IT_CC1 | TIM_IT_CC2);
-  tim1_mode = TIM1_MODE_CAP_MEAS; // Measurement mode so overflows are accumulated
+  __HAL_RCC_TIM1_CLK_ENABLE();
+  __HAL_RCC_GPIOE_CLK_ENABLE();
+  GPIO_InitTypeDef input = {0};
+  input.Pin = GPIO_PIN_11;
+  input.Mode = GPIO_MODE_AF_PP;
+  input.Pull = GPIO_PULLUP;
+  input.Speed = GPIO_SPEED_FREQ_HIGH;
+  input.Alternate = GPIO_AF1_TIM1;
+  HAL_GPIO_Init(GPIOE, &input);
+  uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  uint32_t cr1 = TIM1->CR1, cr2 = TIM1->CR2, smcr = TIM1->SMCR;
+  uint32_t dier = TIM1->DIER, ccer = TIM1->CCER, bdtr = TIM1->BDTR;
+  uint32_t ccmr1 = TIM1->CCMR1, psc = TIM1->PSC, arr = TIM1->ARR;
+  uint32_t rcr = TIM1->RCR, cnt = TIM1->CNT;
+  uint8_t mode = tim1_mode;
+  uint32_t saved_ovf = tim1_ovf_cnt;
+  uint32_t irq_enabled = NVIC_GetEnableIRQ(TIM1_UP_TIM10_IRQn);
+  uint32_t irq_priority = NVIC_GetPriority(TIM1_UP_TIM10_IRQn);
+  uint32_t cc_enabled = NVIC_GetEnableIRQ(TIM1_CC_IRQn);
+  uint32_t cc_priority = NVIC_GetPriority(TIM1_CC_IRQn);
+  uint32_t ccr1 = TIM1->CCR1, ccr2 = TIM1->CCR2;
+  TIM1->CR1 = 0;
+  TIM1->DIER = 0;
+  TIM1->CCER = 0;
+  TIM1->BDTR = 0;
+  TIM1->CR2 = 0;
+  TIM1->PSC = 0;
+  TIM1->ARR = 0xFFFF;
+  TIM1->RCR = 0;
+  TIM1->CCMR1 = TIM_CCMR1_CC2S_0;
+  TIM1->SMCR = TIM_TS_TI2FP2 | TIM_SLAVEMODE_EXTERNAL1;
+  TIM1->CR1 = TIM_CR1_URS;
+  TIM1->EGR = TIM_EGR_UG;
+  TIM1->SR = 0;
+  TIM1->CNT = 0;
+  tim1_ovf_cnt = 0;
+  tim1_mode = TIM1_MODE_CAP_MEAS;
+  uwFrequency = 0;
+  measured_frequency_hz = 0.0f;
+  measured_duty_percent = NAN;
+  measured_duty_status = 2;
+  duty_count = 0;
+  duty_error = 0;
+  get_freq_flag = 0;
+  NVIC_SetPriority(TIM1_UP_TIM10_IRQn, 0);
+  NVIC_EnableIRQ(TIM1_UP_TIM10_IRQn);
+  TIM1->DIER = TIM_DIER_UIE;
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+  uint32_t start = DWT->CYCCNT;
+  uint32_t start_ms = HAL_GetTick();
+  TIM1->CR1 |= TIM_CR1_CEN;
+  __set_PRIMASK(primask);
 
-  // Initialize external clock mode
-  TIM1_GateMode_Init();
+  // Use actual elapsed cycles, not a correction factor for HAL_Delay overhead.
+  app_delay(1000);
 
-  uint64_t valid_sum = 0;
-
-  // Measure 12 times, discard the first 2 and average the last 10
-  for (int i = 0; i < 12; i++)
+  __disable_irq();
+  TIM1->CR1 &= ~TIM_CR1_CEN;
+  uint32_t elapsed = DWT->CYCCNT - start;
+  uint32_t elapsed_ms = HAL_GetTick() - start_ms;
+  uint32_t raw_count = TIM1->CNT;
+  uint32_t end_status = TIM1->SR;
+  uint32_t overflows = tim1_ovf_cnt;
+  if (TIM1->SR & TIM_SR_UIF)
+    overflows++;
+  uint64_t pulses = (uint64_t)overflows * 65536ULL + TIM1->CNT;
+  TIM1->DIER = 0;
+  TIM1->SR = 0;
+  if (elapsed && pulses)
   {
-    tim1_ovf_cnt = 0;
-    __HAL_TIM_SET_COUNTER(&htim1, 0);
-
-    HAL_TIM_Base_Start_IT(&htim1);
-    HAL_Delay(100); // Wait 100 ms so the counter has enough time to count pulses
-    uint32_t count = __HAL_TIM_GET_COUNTER(&htim1);
-    uint32_t ovfs = tim1_ovf_cnt;
-    HAL_TIM_Base_Stop_IT(&htim1);
-
-    if (i >= 2)
+    measured_frequency_hz = (float)((double)pulses * SystemCoreClock / elapsed);
+    measured_duty_status = 1;
+    if (measured_frequency_hz >= 10.0f && measured_frequency_hz <= 20000.0f)
     {
-      valid_sum += ((uint64_t)count + (uint64_t)ovfs * 65536);
+      uint32_t clock = TIM1_GetCaptureClockHz();
+      uint32_t divisor = (uint32_t)ceilf(clock / (measured_frequency_hz * 40000.0f));
+      if (divisor < 1) divisor = 1;
+      TIM1->SMCR = 0;
+      TIM1->PSC = divisor - 1;
+      TIM1->CCMR1 = TIM_CCMR1_CC1S_1 | TIM_CCMR1_CC2S_0;
+      TIM1->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E;
+      TIM1->EGR = TIM_EGR_UG;
+      TIM1->CNT = 0;
+      TIM1->SR = 0;
+      tim1_ovf_cnt = 0;
+      duty_count = duty_error = duty_have_rise = duty_have_fall = 0;
+      duty_discard = 2;
+      duty_active = 1;
+      NVIC_SetPriority(TIM1_CC_IRQn, 0);
+      NVIC_ClearPendingIRQ(TIM1_CC_IRQn);
+      NVIC_EnableIRQ(TIM1_CC_IRQn);
+      TIM1->DIER = TIM_DIER_UIE | TIM_DIER_CC1IE | TIM_DIER_CC2IE;
+      TIM1->CR1 |= TIM_CR1_CEN;
+      __set_PRIMASK(primask);
+      uint32_t deadline = HAL_GetTick();
+      while (!duty_error && duty_count < DUTY_SAMPLE_COUNT && HAL_GetTick() - deadline < 2200U)
+        app_delay(1);
+      __disable_irq();
+      TIM1->CR1 &= ~TIM_CR1_CEN;
+      TIM1->DIER = 0;
+      duty_active = 0;
+      measured_duty_status = duty_error ? 3 : 2;
+      if (!duty_error && duty_count == DUTY_SAMPLE_COUNT)
+      {
+        uint64_t total_period = 0, total_high = 0;
+        float expected = clock / (divisor * measured_frequency_hz);
+        uint8_t stable = 1;
+        for (uint8_t i = 0; i < DUTY_SAMPLE_COUNT; i++)
+        {
+          if (fabsf(duty_period[i] - expected) > expected * 0.15f)
+            stable = 0;
+          total_period += duty_period[i];
+          total_high += duty_high[i];
+        }
+        measured_duty_status = stable ? 0 : 3;
+        if (stable)
+          measured_duty_percent = (float)(100.0 * total_high / total_period);
+      }
     }
   }
-  uint32_t avg_freq = (uint32_t)((valid_sum * 0.009662149) * 100);
+  TIM1->SR = 0;
+  TIM1->CR1 = cr1 & ~TIM_CR1_CEN;
+  TIM1->CR2 = cr2;
+  TIM1->SMCR = smcr;
+  TIM1->CCMR1 = ccmr1;
+  TIM1->PSC = psc;
+  TIM1->ARR = arr;
+  TIM1->RCR = rcr;
+  TIM1->CCR1 = ccr1;
+  TIM1->CCR2 = ccr2;
+  TIM1->EGR = TIM_EGR_UG;
+  TIM1->SR = 0;
+  TIM1->CNT = cnt;
+  TIM1->CCER = ccer;
+  TIM1->BDTR = bdtr;
+  tim1_mode = mode;
+  tim1_ovf_cnt = saved_ovf;
+  NVIC_ClearPendingIRQ(TIM1_UP_TIM10_IRQn);
+  NVIC_SetPriority(TIM1_UP_TIM10_IRQn, irq_priority);
+  if (!irq_enabled)
+    NVIC_DisableIRQ(TIM1_UP_TIM10_IRQn);
+  NVIC_ClearPendingIRQ(TIM1_CC_IRQn);
+  NVIC_SetPriority(TIM1_CC_IRQn, cc_priority);
+  if (!cc_enabled) NVIC_DisableIRQ(TIM1_CC_IRQn);
+  TIM1->DIER = dier;
+  TIM1->CR1 = cr1;
+  __set_PRIMASK(primask);
 
-  uwFrequency = avg_freq;
-  uwDutyCycle = 0; // Gate method cannot measure duty at high frequency; fixed at 0
+  printf("FREQ_DIAG: count=%lu ovf=%lu sr=0x%08lx pulses=%llu cycles=%lu core=%lu tick_ms=%lu gate_ms=%.3f hz=%.3f\r\n",
+         (unsigned long)raw_count, (unsigned long)overflows, (unsigned long)end_status,
+         (unsigned long long)pulses, (unsigned long)elapsed, (unsigned long)SystemCoreClock,
+         (unsigned long)elapsed_ms, (double)elapsed * 1000.0 / SystemCoreClock,
+         (double)measured_frequency_hz);
+  uwDutyCycle = 0;
+  printf("DUTY_DIAG: status=%u samples=%u error=%u duty=%.4f%%\r\n",
+         measured_duty_status, duty_count, duty_error, (double)measured_duty_percent);
+  if (measured_duty_status == 0)
+    uwDutyCycle = (uint32_t)(measured_duty_percent + 0.5f);
+  if (elapsed == 0 || pulses == 0)
+    return -1;
+  uwFrequency = (uint32_t)((pulses * SystemCoreClock + elapsed / 2) / elapsed);
   get_freq_flag = 1;
   return 0;
 }

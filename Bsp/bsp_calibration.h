@@ -205,6 +205,12 @@ HAL_StatusTypeDef calibration_backup(void);
 HAL_StatusTypeDef calibration_restore_from_backup(void);
 HAL_StatusTypeDef calibration_set_defaults(void);
 void print_all_calibration_data(void);
+/* mA2 extension: eight rails, [low gain, low offset, high gain, high offset, ADC threshold]. */
+void calibration_ma2_load(void);
+HAL_StatusTypeDef calibration_ma2_save(const float values[40]);
+HAL_StatusTypeDef calibration_ma3_save(const float values[64]);
+HAL_StatusTypeDef calibration_channel_save(uint8_t group, uint8_t rail, const float *values);
+bool calibration_ma2_select(uint8_t rail, float raw, float *gain, float *offset);
 HAL_StatusTypeDef power_set_defaults(void);
 HAL_StatusTypeDef calibration_factory_reset(void);
 

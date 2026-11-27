@@ -1,0 +1,11 @@
+[Unit]
+Description=Test PWM pin27 50kHz and pin28 500kHz, 50 percent duty
+After=systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/pwm-test-27-28.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

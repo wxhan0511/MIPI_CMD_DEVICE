@@ -1,0 +1,11 @@
+--- a/web/routes/files.py
++++ b/web/routes/files.py
+@@ -167,7 +167,7 @@
+ @api_bp.route("/files/<path:name>", methods=["POST"])
+ @login_required
+-@roles_allowed(["admin", "operator"])
++@roles_allowed(["admin", "operator", "user"])
+ def files_post(name):
+     """
+     Save file content
+     ---
