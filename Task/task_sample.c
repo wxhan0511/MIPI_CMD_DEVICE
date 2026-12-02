@@ -316,7 +316,6 @@ void task_sample_run(void *argument)
     g_adc_sample_notify_enabled = 1U;
     sample_data_cali();
 
-    uint32_t t0 = 0;
     uint32_t t_temp_start = 0;
     uint32_t t_temp_end = 0;
     uint8_t power_id = 0;
@@ -807,51 +806,38 @@ void task_sample_run(void *argument)
 
             break;
         case GET_24PIN_VOLTAGE:
-            M_SPI_DEBUG("GET_24PIN_VOLTAGE\r\n");
+        case SEL_PIN_24:
+        {
+            const bool measure = g_sample_task.cmd_type == GET_24PIN_VOLTAGE;
+            float voltage = NAN;
             pin_num = meter_rx_buf[2];
-            pin_num = pin_num - 1; // The external pin_num is 1-based; convert to 0-based here
-            bsp_select_24pin_channel(pin_num, 1);
-
-            ads1256_ch_index = 2;
-            d_trigger_ch_index = 2;
-            latest_sample_ch_sel[ads1256_ch_index] = 8; // Set latest_sample_ch_sel to 8 first to indicate that data is not ready
-            if (ads1256_ch_index == 0 && d_trigger_ch_index != 0xff)
-                bsp_ads1256_ch0_select(d_trigger_ch_index);
-            else if (ads1256_ch_index == 1 && d_trigger_ch_index != 0xff)
-                bsp_ads1256_ch1_select(d_trigger_ch_index);
-            else if (ads1256_ch_index == 2 && d_trigger_ch_index != 0xff)
-                bsp_ads1256_ch2_select(d_trigger_ch_index);
-            if (ads1256_ch_index < 3 && d_trigger_ch_index != 0xff)
+            if (pin_num < 1U || pin_num > 24U)
             {
-                t0 = HAL_GetTick();
-                while (latest_sample_ch_sel[ads1256_ch_index] != d_trigger_ch_index)
+                bsp_close_24pin_channel();
+                meter_tx_buf[2] = POWER_CMD_STATUS_FAILED;
+            }
+            else
+            {
+                bsp_select_24pin_channel(pin_num - 1U, 1);
+                meter_tx_buf[2] = POWER_CMD_STATUS_SUCCESS;
+                if (measure)
                 {
-                    if ((HAL_GetTick() - t0) >= 2000U) // Wait at most 2 s
+                    /* Voltage input 10 is ADS1256 AIN2 / U21 S3. */
+                    if (meter_wait_v_c_ready(10U, 0U))
                     {
-                        // Can be changed to a timeout status according to the project's status definitions
-                        g_sample_task.cmd_status = POWER_CMD_STATUS_TIMEOUT;
-                        M_SPI_INFO("SINGLE_VOL_GET timeout\r\n");
-                        break;
+                        voltage = latest_sample_data[2];
+                        if (!isfinite(voltage)) meter_tx_buf[2] = POWER_CMD_STATUS_FAILED;
                     }
-                    osDelay(1);
+                    else
+                        meter_tx_buf[2] = POWER_CMD_STATUS_TIMEOUT;
+                    bsp_close_24pin_channel();
                 }
             }
-
-            M_SPI_INFO("ads1256_ch_index: %d, d_trigger_ch_index: %d, latest_sample_ch_sel: %d\r\n", ads1256_ch_index, d_trigger_ch_index, latest_sample_ch_sel[ads1256_ch_index]);
-            memcpy(&meter_tx_buf[3], (const void *)&latest_sample_data[ads1256_ch_index], sizeof(float));
-            M_SPI_DEBUG("latest_sample_raw_data: %f\r\n", latest_sample_raw_data[ads1256_ch_index]);
-            M_SPI_DEBUG("SINGLE_VOL_GET: channel %d, voltage %f\r\n", ads1256_ch_index, latest_sample_data[ads1256_ch_index]);
-
-            bsp_select_24pin_channel(pin_num, 0);
+            if (measure) memcpy(&meter_tx_buf[3], &voltage, sizeof(voltage));
             task_com_resume();
             g_sample_task.cmd_type = NORMAL_LOOP_EVENT;
             break;
-        case SEL_PIN_24:
-            pin_num = meter_rx_buf[2];
-            bsp_select_24pin_channel(pin_num, 1);
-            task_com_resume();
-            g_sample_task.cmd_type = NORMAL_LOOP_EVENT;
-            break;
+        }
         case SEL_PIN_PN:
             pin_p = meter_rx_buf[2];
             pin_n = meter_rx_buf[3];
@@ -1411,7 +1397,7 @@ bool meter_wait_v_c_ready(uint8_t sample_id, uint8_t type)
         /* Allow the selected current input to settle, then require fresh
          * published samples rather than accepting data from this delay. */
         const uint32_t settle_start = HAL_GetTick();
-        while ((uint32_t)(HAL_GetTick() - settle_start) < 100U)
+        while ((uint32_t)(HAL_GetTick() - settle_start) < 200U)
         {
             process_adc_sample_notification(1U);
             osDelay(1);

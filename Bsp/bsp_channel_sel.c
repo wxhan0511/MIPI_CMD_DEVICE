@@ -452,54 +452,24 @@ void bsp_select_24pin_channel(uint16_t pin, uint8_t en)
 {
     uint16_t _pin_group = pin / 8;
     uint16_t _pin = pin % 8;
-    if (en == 0)
-    {
-        if (_pin_group == 0)
-            bsp_d_trigger_set_channel(&d_1, 3, 0);
-        else if (_pin_group == 1)
-            bsp_d_trigger_set_channel(&d_1, 4, 0);
-        else if (_pin_group == 2)
-            bsp_d_trigger_set_channel(&d_1, 5, 0);
-    }
+    /* Disconnect before changing shared address lines. */
+    bsp_close_24pin_channel();
+    if (!en || pin >= 24U)
+        return;
     if (_pin_group == 0 && _pin > 3)
     {
         _pin_group = 1;
         _pin = _pin - 4;
     }
-    if (_pin_group == 1 && _pin < 4)
+    else if (_pin_group == 1 && _pin < 4)
     {
         _pin_group = 0;
         _pin = _pin + 4;
     }
-    if (pin >= 0 && pin <= 23 && _pin_group <= 2)
-    {
-        bsp_d_trigger_set_channel(&d_1, 0, truth_table[_pin][2]); // 408A0  24 pins in 8 groups; the pin number within the group selects the channel to connect
-        bsp_d_trigger_set_channel(&d_1, 1, truth_table[_pin][1]); // 408A1
-        bsp_d_trigger_set_channel(&d_1, 2, truth_table[_pin][0]); // 408A2
-
-        if (_pin_group == 0)
-        {
-            bsp_d_trigger_set_channel(&d_1, 3, 1); // 408EN1
-            bsp_d_trigger_set_channel(&d_1, 4, 0);
-            bsp_d_trigger_set_channel(&d_1, 5, 0);
-        }
-        else if (_pin_group == 1)
-        {
-            bsp_d_trigger_set_channel(&d_1, 3, 0); // 408EN1
-            bsp_d_trigger_set_channel(&d_1, 4, 1);
-            bsp_d_trigger_set_channel(&d_1, 5, 0);
-        }
-        else if (_pin_group == 2)
-        {
-            bsp_d_trigger_set_channel(&d_1, 3, 0); // 408EN1
-            bsp_d_trigger_set_channel(&d_1, 4, 0);
-            bsp_d_trigger_set_channel(&d_1, 5, 1);
-        }
-    }
-    else
-    {
-        printf("pin or pin_group out of range \r\n");
-    }
+    bsp_d_trigger_set_channel(&d_1, 0, truth_table[_pin][2]); // 408A0
+    bsp_d_trigger_set_channel(&d_1, 1, truth_table[_pin][1]); // 408A1
+    bsp_d_trigger_set_channel(&d_1, 2, truth_table[_pin][0]); // 408A2
+    bsp_d_trigger_set_channel(&d_1, 3 + _pin_group, 1); // 408EN1..3
 }
 
 void bsp_close_24pin_channel(void)

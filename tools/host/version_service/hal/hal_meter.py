@@ -63,11 +63,14 @@ class HalMeterControl(HalBase):
 
     def get_24pin_voltage(self, pin: int) -> float:
         """读取指定 24Pin 引脚电压（返回 status, voltage）。"""
-        self.sel_pin_24(pin)
+        if not 1 <= pin <= 24:
+            raise ValueError('24Pin pin must be between 1 and 24')
         status,resp = self._spi_exchange64(PROTOCOL_HEADERS["GET_24PIN_VOLTAGE"], [pin])  # 请求电压数据
         if status != StatusCode.OK:
             raise Exception(f"get_24pin_voltage failed, resp={resp[:8] if isinstance(resp, list) else resp}")
-        voltage = self._resp_f32(resp, default=0.0)
+        voltage = self._resp_f32(resp, default=math.nan)
+        if not math.isfinite(voltage):
+            raise ValueError('Invalid 24Pin voltage response')
         self._log(f"get_24pin_voltage({pin}) {voltage}V")
         return status,voltage
     

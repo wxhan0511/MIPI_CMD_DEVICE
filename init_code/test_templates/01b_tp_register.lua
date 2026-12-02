@@ -1,0 +1,16 @@
+local C = require("test_templates.common")
+local p = require("test_templates.profile")
+local read = C.hook(p, "tp_read")
+local write = C.hook(p, "tp_write")
+assert(#p.tp_cases > 0, "请配置TP寄存器地址和测试数据")
+for _, item in ipairs(p.tp_cases) do
+    local original = C.bytes(read(item.addr, #item.data))
+    assert(#original == #item.data, "TP备份读取失败")
+    C.finally(function()
+        assert(write(item.addr, item.data) == true, "TP写入失败")
+        C.equal(C.bytes(read(item.addr, #item.data)), item.data, "TP回读")
+    end, function()
+        assert(write(item.addr, original) == true, "TP恢复失败")
+        C.equal(C.bytes(read(item.addr, #original)), original, "TP恢复验证")
+    end)
+end

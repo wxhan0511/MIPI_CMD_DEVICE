@@ -87,6 +87,13 @@ void sel_cali_param(uint8_t main_index, uint8_t sub_index, float *offset, float 
     case 2:
         *offset = cal->ad_data.ch2_offset[sub_index];
         *gain = cal->ad_data.ch2_gain[sub_index];
+        /* Existing boards retain the old factory pair across firmware updates.
+         * Translate only that exact pair; keep measured calibrations intact. */
+        if (sub_index == AD_24PinV && *gain == 11.0f && *offset == -27.5f)
+        {
+            *gain = 1.0f;
+            *offset = -2.5f;
+        }
         break;
     /* --- ch1: sub_index 2, 3 and 7 are current channels, gear must be checked separately --- */
     case 1:

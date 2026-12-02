@@ -1,0 +1,12 @@
+-- 显示/触控IC烧录适配模板，不是电源板/中间板OTA。
+local C = require("test_templates.common")
+local p = require("test_templates.profile")
+local prepare, program = C.hook(p, "fw_prepare"), C.hook(p, "fw_program")
+local verify, finish = C.hook(p, "fw_verify"), C.hook(p, "fw_finish")
+assert(p.firmware_path ~= "", "请填写固件路径")
+C.finally(function()
+    assert(prepare(p.firmware_path) == true, "固件准备失败")
+    assert(program(p.firmware_path) == true, "固件写入失败")
+    assert(verify(p.firmware_path) == true, "固件校验失败")
+    print("固件写入及校验 PASS")
+end, function() assert(finish() == true, "退出烧录模式失败") end)

@@ -58,8 +58,9 @@ HAL_StatusTypeDef calibration_channel_save(uint8_t group, uint8_t rail, const fl
             else if (ma2_loaded && cal->reserved[0] == MA2_MAGIC)
             {
                 const float *old = &ma2_values[r*5];
-                m[0]=m[2]=old[0]; m[1]=m[3]=old[1]; m[4]=old[2]; m[5]=old[3];
-                m[6]=old[4]-fmaxf(1.0f, fabsf(old[4])*0.01f); m[7]=old[4];
+                /* These rails were using the first pair only. Keep that
+                 * behavior when another rail is updated to MA3. */
+                m[0]=m[2]=m[4]=old[0]; m[1]=m[3]=m[5]=old[1]; m[6]=0; m[7]=1;
             }
             else
             {
@@ -169,9 +170,15 @@ bool calibration_ma2_select(uint8_t rail, float raw, float *gain, float *offset)
         g_calibration_manager.data.reserved[0] != MA3_MAGIC) || rail >= 8)
         return false;
     const float *v = &ma2_values[rail*(ma3_active ? 8 : 5)];
-    /* Single global mA fit. Retain Flash/wire layout for host compatibility;
-     * the new host writes identical K/B into every slot. No AD thresholds. */
-    (void)raw;
+    /* MA3 slots are low, middle, high. Repeated pairs in single- and
+     * two-segment packets naturally preserve their original behavior. */
+    if (ma3_active)
+    {
+        if (raw > v[7])
+            v += 4;
+        else if (raw > v[6])
+            v += 2;
+    }
     *gain = v[0];
     *offset = v[1];
     return true;
@@ -385,8 +392,9 @@ HAL_StatusTypeDef calibration_set_defaults(void)
     cal->ad_data.ch2_offset[0] = 0.0f;
     cal->ad_data.ch2_gain[1] = 1.0f; // None
     cal->ad_data.ch2_offset[1] = 0.0f;
-    cal->ad_data.ch2_gain[2] = 11.0f;
-    cal->ad_data.ch2_offset[2] = -27.5f;
+    /* 24Pin buffer adds the 2.5 V reference with unity signal gain. */
+    cal->ad_data.ch2_gain[2] = 1.0f;
+    cal->ad_data.ch2_offset[2] = -2.5f;
     cal->ad_data.ch2_gain[3] = 1.0f; // None
     cal->ad_data.ch2_offset[3] = 0.0f;
     cal->ad_data.ch2_gain[4] = 1.0f; // AD_V_BLAS_I

@@ -1,0 +1,18 @@
+local C = require("test_templates.common")
+local p = require("test_templates.profile")
+local setup, on = C.hook(p, "setup"), C.hook(p, "power_on")
+local off, check = C.hook(p, "power_off"), C.hook(p, "check_panel")
+assert(p.rounds > 0 and p.rounds % 1 == 0, "上下电次数必须是正整数")
+C.finally(function()
+    assert(off() == true, "初始下电失败")
+    delay(p.off_ms)
+    assert(setup() == true, "电源及时序配置失败")
+    for n = 1, p.rounds do
+        assert(on() == true, "上电/初始化失败")
+        delay(p.on_ms)
+        assert(check() == true, "上电后面板检查失败")
+        assert(off() == true, "下电失败")
+        delay(p.off_ms)
+        print(string.format("上下电 %d/%d PASS", n, p.rounds))
+    end
+end, function() assert(off() == true, "结束下电失败") end)
