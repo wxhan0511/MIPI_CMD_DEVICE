@@ -695,7 +695,12 @@ int Measure_Frequency_Gated(void)
   input.Alternate = GPIO_AF1_TIM1;
   HAL_GPIO_Init(GPIOE, &input);
   uint32_t primask = __get_PRIMASK();
+  printf("FREQ_DIAG: PE11 configured; PRIMASK=%lu BASEPRI=%lu IPSR=%lu\r\n",
+         (unsigned long)primask, (unsigned long)__get_BASEPRI(), (unsigned long)__get_IPSR());
   __disable_irq();
+  /* The update ISR uses HAL_TIM_IRQHandler(&htim1), even when no PWM
+   * command has initialized the HAL handle since power-on. */
+  htim1.Instance = TIM1;
   uint32_t cr1 = TIM1->CR1, cr2 = TIM1->CR2, smcr = TIM1->SMCR;
   uint32_t dier = TIM1->DIER, ccer = TIM1->CCER, bdtr = TIM1->BDTR;
   uint32_t ccmr1 = TIM1->CCMR1, psc = TIM1->PSC, arr = TIM1->ARR;
@@ -740,7 +745,10 @@ int Measure_Frequency_Gated(void)
   TIM1->CR1 |= TIM_CR1_CEN;
   __set_PRIMASK(primask);
 
-  // Use actual elapsed cycles, not a correction factor for HAL_Delay overhead.
+  // Emit this marker only after restoring the interrupt mask. Elapsed cycles
+  // below include the short UART transmission as well as the original wait.
+  printf("FREQ_DIAG: gate armed CR1=%lx SMCR=%lx CNT=%lu; waiting for tick\r\n",
+         (unsigned long)TIM1->CR1, (unsigned long)TIM1->SMCR, (unsigned long)TIM1->CNT);
   app_delay(1000);
 
   __disable_irq();
@@ -755,6 +763,11 @@ int Measure_Frequency_Gated(void)
   uint64_t pulses = (uint64_t)overflows * 65536ULL + TIM1->CNT;
   TIM1->DIER = 0;
   TIM1->SR = 0;
+  __set_PRIMASK(primask);
+  printf("FREQ_DIAG: gate done count=%lu ovf=%lu PE11=%u\r\n",
+         (unsigned long)raw_count, (unsigned long)overflows,
+         (unsigned)((GPIOE->IDR & GPIO_PIN_11) != 0U));
+  __disable_irq();
   if (elapsed && pulses)
   {
     measured_frequency_hz = (float)((double)pulses * SystemCoreClock / elapsed);

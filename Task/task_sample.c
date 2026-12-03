@@ -763,7 +763,9 @@ void task_sample_run(void *argument)
 
             g_calibration_manager.data.ref_freq_last = ref_freq_vol / 2;
             bsp_cali_and_set_power(17);
+            M_SPI_INFO("FREQ_DIAG: TE%u reference write returned; enabling input\r\n", (unsigned)te);
             bsp_sel_test_freq_ch(te, 1);
+            M_SPI_INFO("FREQ_DIAG: TE%u selection returned; starting counter\r\n", (unsigned)te);
             get_freq_flag = 0;
             // Count input edges over a measured interval.
             if (Measure_Frequency_Gated() != 0)
@@ -774,6 +776,7 @@ void task_sample_run(void *argument)
 
             // Close the TE channel
             bsp_sel_test_freq_ch(te, 0);
+            M_SPI_INFO("FREQ_DIAG: input closed; preparing response\r\n");
             meter_tx_buf[2] = g_sample_task.cmd_status;
             M_SPI_DEBUG("Result: Freq: %lu Hz\n", uwFrequency);
             float freq_f = measured_frequency_hz;
