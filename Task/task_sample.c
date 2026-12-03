@@ -759,13 +759,10 @@ void task_sample_run(void *argument)
             // Configure the comparator reference before opening the TE channel.
             g_sample_task.cmd_status = POWER_CMD_STATUS_SUCCESS;
             bsp_sel_test_freq_ch(te, 0);
-            M_SPI_DEBUG("%f\r\n", ref_freq_vol);
 
             g_calibration_manager.data.ref_freq_last = ref_freq_vol / 2;
             bsp_cali_and_set_power(17);
-            M_SPI_INFO("FREQ_DIAG: TE%u reference write returned; enabling input\r\n", (unsigned)te);
             bsp_sel_test_freq_ch(te, 1);
-            M_SPI_INFO("FREQ_DIAG: TE%u selection returned; starting counter\r\n", (unsigned)te);
             get_freq_flag = 0;
             // Count input edges over a measured interval.
             if (Measure_Frequency_Gated() != 0)
@@ -776,11 +773,8 @@ void task_sample_run(void *argument)
 
             // Close the TE channel
             bsp_sel_test_freq_ch(te, 0);
-            M_SPI_INFO("FREQ_DIAG: input closed; preparing response\r\n");
             meter_tx_buf[2] = g_sample_task.cmd_status;
-            M_SPI_DEBUG("Result: Freq: %lu Hz\n", uwFrequency);
             float freq_f = measured_frequency_hz;
-            M_SPI_DEBUG("freq_f: %f\r\n", freq_f);
             memcpy(&meter_tx_buf[3], &freq_f, sizeof(float));
             memcpy(&meter_tx_buf[7], &measured_duty_percent, sizeof(float));
             meter_tx_buf[11] = measured_duty_status;

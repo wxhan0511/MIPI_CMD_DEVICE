@@ -695,8 +695,6 @@ int Measure_Frequency_Gated(void)
   input.Alternate = GPIO_AF1_TIM1;
   HAL_GPIO_Init(GPIOE, &input);
   uint32_t primask = __get_PRIMASK();
-  printf("FREQ_DIAG: PE11 configured; PRIMASK=%lu BASEPRI=%lu IPSR=%lu\r\n",
-         (unsigned long)primask, (unsigned long)__get_BASEPRI(), (unsigned long)__get_IPSR());
   __disable_irq();
   /* The update ISR uses HAL_TIM_IRQHandler(&htim1), even when no PWM
    * command has initialized the HAL handle since power-on. */
@@ -741,33 +739,20 @@ int Measure_Frequency_Gated(void)
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   uint32_t start = DWT->CYCCNT;
-  uint32_t start_ms = HAL_GetTick();
   TIM1->CR1 |= TIM_CR1_CEN;
   __set_PRIMASK(primask);
 
-  // Emit this marker only after restoring the interrupt mask. Elapsed cycles
-  // below include the short UART transmission as well as the original wait.
-  printf("FREQ_DIAG: gate armed CR1=%lx SMCR=%lx CNT=%lu; waiting for tick\r\n",
-         (unsigned long)TIM1->CR1, (unsigned long)TIM1->SMCR, (unsigned long)TIM1->CNT);
   app_delay(1000);
 
   __disable_irq();
   TIM1->CR1 &= ~TIM_CR1_CEN;
   uint32_t elapsed = DWT->CYCCNT - start;
-  uint32_t elapsed_ms = HAL_GetTick() - start_ms;
-  uint32_t raw_count = TIM1->CNT;
-  uint32_t end_status = TIM1->SR;
   uint32_t overflows = tim1_ovf_cnt;
   if (TIM1->SR & TIM_SR_UIF)
     overflows++;
   uint64_t pulses = (uint64_t)overflows * 65536ULL + TIM1->CNT;
   TIM1->DIER = 0;
   TIM1->SR = 0;
-  __set_PRIMASK(primask);
-  printf("FREQ_DIAG: gate done count=%lu ovf=%lu PE11=%u\r\n",
-         (unsigned long)raw_count, (unsigned long)overflows,
-         (unsigned)((GPIOE->IDR & GPIO_PIN_11) != 0U));
-  __disable_irq();
   if (elapsed && pulses)
   {
     measured_frequency_hz = (float)((double)pulses * SystemCoreClock / elapsed);
@@ -848,14 +833,7 @@ int Measure_Frequency_Gated(void)
   TIM1->CR1 = cr1;
   __set_PRIMASK(primask);
 
-  printf("FREQ_DIAG: count=%lu ovf=%lu sr=0x%08lx pulses=%llu cycles=%lu core=%lu tick_ms=%lu gate_ms=%.3f hz=%.3f\r\n",
-         (unsigned long)raw_count, (unsigned long)overflows, (unsigned long)end_status,
-         (unsigned long long)pulses, (unsigned long)elapsed, (unsigned long)SystemCoreClock,
-         (unsigned long)elapsed_ms, (double)elapsed * 1000.0 / SystemCoreClock,
-         (double)measured_frequency_hz);
   uwDutyCycle = 0;
-  printf("DUTY_DIAG: status=%u samples=%u error=%u duty=%.4f%%\r\n",
-         measured_duty_status, duty_count, duty_error, (double)measured_duty_percent);
   if (measured_duty_status == 0)
     uwDutyCycle = (uint32_t)(measured_duty_percent + 0.5f);
   if (elapsed == 0 || pulses == 0)
