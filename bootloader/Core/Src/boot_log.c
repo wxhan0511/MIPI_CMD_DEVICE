@@ -11,10 +11,12 @@
 #include <stdio.h>
 
 static UART_HandleTypeDef huart3;
+static uint8_t console_enabled;
 
 void Boot_Log_Init(void)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
+  if (console_enabled) return;
 
   __HAL_RCC_USART3_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
@@ -42,12 +44,14 @@ void Boot_Log_Init(void)
   {
     Error_Handler();
   }
+  console_enabled = 1U;
 }
 
 void Boot_Log_Printf(const char *fmt, ...)
 {
   static char buf[160];
   va_list args;
+  if (!console_enabled) return;
 
   va_start(args, fmt);
   int n = vsnprintf(buf, sizeof(buf), fmt, args);

@@ -33,28 +33,15 @@ int main(void)
 
   SystemClock_Config();
 
-  Boot_Log_Init();
-  Boot_Log_Printf("MIPI CMD bootloader v%u (%s %s)",
-                  BOOT_PROTOCOL_VERSION, __DATE__, __TIME__);
 
   /* Decide where to go: upgrade request beats a valid application */
   if (Boot_IsUpgradeRequested())
   {
     Boot_ClearUpgradeRequest(); /* Consumed; a failed upgrade just re-enters here */
-    Boot_Log_Printf("upgrade flag detected -> upgrade mode");
   }
   else if (Boot_AppIsValid() && Boot_MetaVerify())
   {
-    Boot_Log_Printf("valid app @0x%08lX, reset=0x%08lX, crc ok -> booting",
-                    (uint32_t)BOOT_APP_ADDRESS,
-                    *(__IO uint32_t *)(BOOT_APP_ADDRESS + 4U));
     Boot_JumpToApp(); /* Never returns */
-  }
-  else
-  {
-    Boot_Log_Printf("no valid app or crc mismatch (MSP=0x%08lX reset=0x%08lX) -> upgrade mode",
-                    *(__IO uint32_t *)BOOT_APP_ADDRESS,
-                    *(__IO uint32_t *)(BOOT_APP_ADDRESS + 4U));
   }
 
   Upgrade_Loop(); /* Never returns */
@@ -76,8 +63,6 @@ static void Upgrade_Loop(void)
 
   Boot_Spi_Init();
   Boot_ExtFlash_Init();
-  Boot_Log_Printf("upgrade mode ready: SPI2 slave");
-  Boot_Log_Printf("------------------------------------------------------------------------------------03\r\n");
 
   for (;;)
   {
@@ -87,7 +72,6 @@ static void Upgrade_Loop(void)
     {
       if (Boot_AppIsValid() && Boot_MetaVerify())
       {
-        Boot_Log_Printf("no host activity, booting valid app");
         Boot_Spi_DeInit();
         Boot_JumpToApp(); /* Never returns */
       }
@@ -97,6 +81,7 @@ static void Upgrade_Loop(void)
     /* M_INT low while processing: the host waits for the LOW->HIGH transition
        before clocking out the dummy read. Enforce a minimum 2 ms busy window
        so fast commands (SYNC) are still reliably observed as low->high. */
+    Boot_Log_Init(); /* Enable diagnostics only after an actual host request. */
     Boot_Log_Printf("Boot_Spi_SignalBusy\r\n");
     Boot_Spi_SignalBusy();
     uint32_t busy_start = HAL_GetTick();

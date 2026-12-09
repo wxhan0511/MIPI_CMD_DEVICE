@@ -11,6 +11,7 @@
 
 void bsp_retarget_init(UART_HandleTypeDef *huart);
 void bsp_retarget_rtos_init(void);
+void bsp_retarget_enable_console(void);
 int _isatty(int fd);
 int _write(int fd, char* ptr, int len);
 int _close(int fd);

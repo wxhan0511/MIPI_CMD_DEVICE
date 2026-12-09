@@ -45,7 +45,7 @@ uint8_t id = 0x01;
  * @brief Software version [Major.Minor.Patch.Build]. Part of the 16-byte boot
  *        metadata block; layout must match bootloader boot_version.h.
  */
-__attribute__((section(".fw_version"), used)) uint8_t sw_version[4] = {0, 0, 0, 1};
+__attribute__((section(".fw_version"), used)) uint8_t sw_version[4] = {0, 0, 1, 0};
 
 /**
  * @brief Hardware version [Major.Minor.Patch.Build]
@@ -71,7 +71,6 @@ uint8_t magic_number[4] = {0x12, 0x34, 0xf8, 0x8f};
 void bsp_init()
 {
     bsp_retarget_init(&huart3);
-    bsp_print_version_info();
 
     bsp_init_dwt();
     bsp_lcd_reset(&lcd);
@@ -92,7 +91,6 @@ void bsp_init()
     calibration_ma2_load();
     power_set_defaults();
     calibration_save();
-    print_all_calibration_data();
     /*-------------ADC START---------------------------*/
     if (bsp_init_adc_system() != HAL_OK) {
         dev_vol.fault = 3;

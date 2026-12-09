@@ -119,9 +119,7 @@ void StartDefaultTask(void *argument)
   /* USER CODE BEGIN StartDefaultTask */
   osDelay(2000);
 
-  printf("StartDefaultTask running\r\n");
   osTimerStart(led_timerHandle, 500);
-  printf("StartDefaultTask running\r\n");
   uint8_t key1_raw_low = 0U;
   uint8_t key1_pressed = 0U;
   uint8_t key1_long_triggered = 0U;

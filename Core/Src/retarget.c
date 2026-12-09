@@ -32,6 +32,12 @@
 #define STDERR_FILENO 2
 
 UART_HandleTypeDef *gHuart;
+static volatile uint8_t console_enabled;
+
+void bsp_retarget_enable_console(void)
+{
+    console_enabled = 1U;
+}
 static osMutexId_t retarget_mutex;
 static StaticSemaphore_t retarget_mutex_control_block;
 static const osMutexAttr_t retarget_mutex_attributes = {
@@ -96,6 +102,7 @@ int _write(int fd, char* ptr, int len) {
     HAL_StatusTypeDef hstatus;
 
     if (fd == STDOUT_FILENO || fd == STDERR_FILENO) {
+        if (!console_enabled) return len;
         if (gHuart == NULL) {
             errno = ENODEV;
             return -1;

@@ -3,6 +3,7 @@
 //
 
 #include "widget_main.h"
+#include "retarget.h"
 #include <stdio.h>
 #include "bsp.h"
 #include "bsp_in_flash.h"
@@ -119,11 +120,11 @@ void widget_flush_timer_cb(const lv_timer_t *timer)
 
 void open_machine_widget_jump(const lv_timer_t *timer)
 {
-	printf("open machine jump\r\n");
 	open_en = 1;
 	lv_timer_delete(open_machine_task);
 	extern void ui_load_page_1();
 	ui_load_page_1();
+	bsp_retarget_enable_console();
 }
 
 void lvgl_timer_task_entry(void *params)
@@ -131,7 +132,6 @@ void lvgl_timer_task_entry(void *params)
 	osDelay(1000);
 	lv_init();
 	lv_port_disp_init();
-	printf("lvgl_timer_task_entry running\r\n");
 	// Create the boot-screen jump timer
 
 	open_machine_task = lv_timer_create((lv_timer_cb_t)open_machine_widget_jump, 3000, &lcd_show);

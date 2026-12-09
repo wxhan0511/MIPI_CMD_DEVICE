@@ -66,9 +66,6 @@ static void task_com_run(void *arg)
     MX_SPI2_Init();
     SPI2_Slave_StartRx_IT(); // Start SPI2 slave 64-byte reception
     M_INT_HIGH();
-    printf("init status M_INT_HIGH\r\n");
-    printf("ADC state: fault=%u, readback_failures=%u\r\n",
-           (unsigned)dev_vol.fault, (unsigned)dev_vol.config_failures);
     while (1)
     {
 
